@@ -1488,9 +1488,15 @@
       };
 
       const handleRejectStudentClass = (phone) => {
-        setRegisteredStudents(prev => prev.filter(s => s.phone !== phone));
-        deleteFromCloud('students', phone);
-        showToast('Đã từ chối yêu cầu vào lớp.', 'info');
+        setRegisteredStudents(prev => prev.map(s => {
+          if (s.phone === phone) {
+            const fallbackStudent = { ...s, classCode: 'GV-HANH', classApproved: true };
+            saveToCloud('students', phone, fallbackStudent);
+            return fallbackStudent;
+          }
+          return s;
+        }));
+        showToast('Đã từ chối yêu cầu chuyển lớp (học sinh giữ lớp GV-HANH).', 'info');
       };
 
       const handleApproveVip = (phone) => {
@@ -1979,27 +1985,51 @@
           {confirmDeleteState && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
               <div className="bg-white p-6 rounded-2xl shadow-2xl max-w-sm w-full space-y-4">
-                <div className="flex items-center space-x-3 text-rose-600">
-                  <AlertCircle className="w-6 h-6" />
-                  <h4 className="font-bold text-base text-slate-900">Xác nhận xóa tài khoản</h4>
-                </div>
-                <p className="text-xs text-slate-600">
-                  Bạn có chắc chắn muốn xóa tài khoản học sinh SĐT <b>{confirmDeleteState.phone}</b> ({confirmDeleteState.name})?
-                </p>
-                <div className="flex justify-end space-x-2 pt-2">
-                  <button onClick={() => setConfirmDeleteState(null)} className="px-4 py-2 bg-slate-100 text-slate-700 text-xs font-bold rounded-xl">Hủy bỏ</button>
-                  <button
-                    onClick={() => {
-                      setRegisteredStudents(prev => prev.filter(s => s.phone !== confirmDeleteState.phone));
-                      deleteFromCloud('students', confirmDeleteState.phone);
-                      showToast('Đã xóa tài khoản học sinh!', 'info');
-                      setConfirmDeleteState(null);
-                    }}
-                    className="px-4 py-2 bg-rose-600 text-white text-xs font-bold rounded-xl shadow"
-                  >
-                    Xóa luôn
-                  </button>
-                </div>
+                {(() => {
+                  const isAdminDeleting = Boolean(currentTeacher?.isAdmin || currentTeacher?.phone === '0906481485');
+                  return (
+                    <>
+                      <div className="flex items-center space-x-3 text-rose-600">
+                        <AlertCircle className="w-6 h-6" />
+                        <h4 className="font-bold text-base text-slate-900">
+                          {isAdminDeleting ? 'Xác nhận xóa tài khoản' : 'Mời học sinh ra khỏi lớp'}
+                        </h4>
+                      </div>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        {isAdminDeleting ? (
+                          <>Bạn có chắc chắn muốn xóa vĩnh viễn tài khoản học sinh SĐT <b>{confirmDeleteState.phone}</b> ({confirmDeleteState.name})?</>
+                        ) : (
+                          <>Bạn có chắc chắn muốn mời học sinh <b>{confirmDeleteState.name}</b> (SĐT: <b>{confirmDeleteState.phone}</b>) ra khỏi lớp <b>{currentTeacher?.classCode}</b>? Học sinh sẽ được tự động chuyển về lớp mặc định <b>GV-HANH</b> của Admin.</>
+                        )}
+                      </p>
+                      <div className="flex justify-end space-x-2 pt-2">
+                        <button onClick={() => setConfirmDeleteState(null)} className="px-4 py-2 bg-slate-100 text-slate-700 text-xs font-bold rounded-xl">Hủy bỏ</button>
+                        <button
+                          onClick={() => {
+                            if (isAdminDeleting) {
+                              setRegisteredStudents(prev => prev.filter(s => s.phone !== confirmDeleteState.phone));
+                              deleteFromCloud('students', confirmDeleteState.phone);
+                              showToast('Đã xóa tài khoản học sinh!', 'info');
+                            } else {
+                              const movedStudent = {
+                                ...confirmDeleteState,
+                                classCode: 'GV-HANH',
+                                classApproved: true
+                              };
+                              setRegisteredStudents(prev => prev.map(s => s.phone === confirmDeleteState.phone ? movedStudent : s));
+                              saveToCloud('students', confirmDeleteState.phone, movedStudent);
+                              showToast(`Đã mời ${confirmDeleteState.name} ra khỏi lớp và chuyển về lớp GV-HANH!`, 'info');
+                            }
+                            setConfirmDeleteState(null);
+                          }}
+                          className="px-4 py-2 bg-rose-600 text-white text-xs font-bold rounded-xl shadow"
+                        >
+                          {isAdminDeleting ? 'Xóa luôn' : 'Mời ra khỏi lớp'}
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           )}
@@ -2409,7 +2439,13 @@
         return (registeredStudents || []).filter(s => (s.classCode || 'GV-HANH') === currentTeacher.classCode);
       }, [registeredStudents, currentTeacher, isMainAdmin]);
 
-      const pendingClassList = useMemo(() => classStudents.filter(s => s.classApproved === false), [classStudents]);
+      const pendingClassList = useMemo(() => {
+        const myCode = String(currentTeacher?.classCode || 'GV-HANH').trim().toUpperCase();
+        return (registeredStudents || []).filter(
+          s => s.classApproved === false && String(s.classCode || 'GV-HANH').trim().toUpperCase() === myCode
+        );
+      }, [registeredStudents, currentTeacher]);
+
       const approvedClassStudents = useMemo(() => classStudents.filter(s => s.classApproved !== false), [classStudents]);
       const pendingVipList = useMemo(() => (isMainAdmin ? (registeredStudents || []).filter(s => s.pendingVip) : []), [registeredStudents, isMainAdmin]);
       const pendingTeachersList = useMemo(() => (isMainAdmin ? (teachersList || []).filter(t => t.approved === false) : []), [teachersList, isMainAdmin]);
@@ -2884,13 +2920,13 @@
                         <th className="px-5 py-3">Khối</th>
                         <th className="px-5 py-3">SĐT</th>
                         <th className="px-5 py-3">Mật Khẩu</th>
-                        <th className="px-5 py-3">Trạng Thái</th>
+                        {isMainAdmin && <th className="px-5 py-3">Trạng Thái</th>}
                         <th className="px-5 py-3 text-right">Thao Tác</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {filteredStudentsList.length === 0 ? (
-                        <tr><td colSpan="7" className="text-center py-8 text-slate-400">Chưa có học sinh nào trong lớp</td></tr>
+                        <tr><td colSpan={isMainAdmin ? "7" : "6"} className="text-center py-8 text-slate-400">Chưa có học sinh nào trong lớp</td></tr>
                       ) : (
                         filteredStudentsList.map((student, idx) => (
                           <tr key={student.phone} className="hover:bg-slate-50">
@@ -2909,15 +2945,17 @@
                                 <span className="bg-amber-100 text-amber-900 font-mono font-bold px-2.5 py-1 rounded-md">{student.password}</span>
                               )}
                             </td>
-                            <td className="px-5 py-4">
-                              {student.isPremium ? (
-                                <span className="bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-900 font-bold px-2.5 py-1 rounded-md text-[10px]">VIP</span>
-                              ) : (isMainAdmin && student.pendingVip) ? (
-                                <span className="bg-rose-100 text-rose-800 font-bold px-2.5 py-1 rounded-md text-[10px]">Chờ duyệt VIP</span>
-                              ) : (
-                                <span className="bg-slate-200 text-slate-700 font-bold px-2.5 py-1 rounded-md text-[10px]">Thường</span>
-                              )}
-                            </td>
+                            {isMainAdmin && (
+                              <td className="px-5 py-4">
+                                {student.isPremium ? (
+                                  <span className="bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-900 font-bold px-2.5 py-1 rounded-md text-[10px]">VIP</span>
+                                ) : student.pendingVip ? (
+                                  <span className="bg-rose-100 text-rose-800 font-bold px-2.5 py-1 rounded-md text-[10px]">Chờ duyệt VIP</span>
+                                ) : (
+                                  <span className="bg-slate-200 text-slate-700 font-bold px-2.5 py-1 rounded-md text-[10px]">Thường</span>
+                                )}
+                              </td>
+                            )}
                             <td className="px-5 py-4 text-right space-x-2">
                               {editingStudent !== student.phone && (
                                 <button onClick={() => { setEditingStudent(student.phone); setNewPasswordVal(student.password); }} className="px-3 py-1 bg-indigo-50 text-indigo-700 rounded-lg text-xs font-semibold border border-indigo-200">
@@ -3700,7 +3738,7 @@
                 ) : (
                   <button onClick={() => setShowUpgradeModal(true)} className="flex items-center justify-center space-x-1.5 bg-gradient-to-r from-amber-500 to-orange-500 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-md">
                     <Award className="w-4 h-4" />
-                    <span>Điều khoản Nâng Cấp</span>
+                    <span>Điều khoản Nâng Cấp </span>
                   </button>
                 )
               )}
@@ -3814,7 +3852,7 @@
                               <span>🎯 Luyện Chuyên Đề</span>
                             </button>
                           )}
-                          <button disabled onClick={() => startQuiz(quiz, false)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3.5 py-2 rounded-xl border border-slate-300"> 
+                          <button disabled onClick={() => startQuiz(quiz, false)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3.5 py-2 rounded-xl border border-slate-300">
                             Làm Đề Gốc
                           </button>
                           <button onClick={() => startQuiz(quiz, true)} className="flex items-center space-x-1.5 bg-gradient-to-r from-indigo-600 to-purple-600 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm">
@@ -3937,7 +3975,7 @@
                     <Award className="w-7 h-7 text-yellow-200" />
                   </div>
                   <h3 className="text-lg font-extrabold">Điều Khoản & Quyền Lợi Nâng Cấp VIP</h3>
-                  <p className="text-[11px] text-amber-100 mt-0.5">Mở khóa toàn bộ tính năng học tập nâng cao trên EduMath THPT</p>
+                  <p className="text-[11px] text-amber-100 mt-0.5">Mở khóa toàn bộ tính năng học tập nâng cao trên EduMath THPT (Áp dụng cho 1 năm học)</p>
                 </div>
 
                 <div className="p-5 space-y-4 text-xs">
@@ -3997,7 +4035,7 @@
           {showQrModal && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
               <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4 text-center">
-                <h3 className="font-bold text-slate-900 text-base">Quét Mã QR Chuyển Khoản VIP </h3>
+                <h3 className="font-bold text-slate-900 text-base">Quét Mã QR Chuyển Khoản VIP</h3>
                 <img
                   src={`https://img.vietqr.io/image/MB-0906481485-compact2.png?amount=50000&addInfo=${encodeURIComponent(`VIP ${currentStudent?.name} ${currentStudent?.phone}`)}&accountName=TRAN%20VIET%20HANH`}
                   alt="VietQR Code"
