@@ -1217,11 +1217,6 @@
       const [currentTeacher, setCurrentTeacher] = useState(null);
       const [showTeacherModal, setShowTeacherModal] = useState(false);
 
-      const [teacherActiveTab, setTeacherActiveTab] = useState('quizzes');
-      const [selectedGradeFilter, setSelectedGradeFilter] = useState('all');
-      const [editingQuiz, setEditingQuiz] = useState(null);
-      const [confirmDeleteState, setConfirmDeleteState] = useState(null);
-
       const [studentGrade, setStudentGrade] = useState('12');
       const [studentActiveQuiz, setStudentActiveQuiz] = useState(null);
       const [userAnswers, setUserAnswers] = useState({});
@@ -1231,23 +1226,31 @@
       const [studentScoreResult, setStudentScoreResult] = useState(null);
       const [vipPromptOverlay, setVipPromptOverlay] = useState(null);
 
-      const triggerVipNextAction = (nextCallback) => {
-        if (currentStudent && !currentStudent.isPremium) {
-          setVipPromptOverlay({
-            message: 'Để em xem được đáp án đúng, sai & giải em nhớ nâng VIP nhé'
-          });
-          setTimeout(() => {
-            setVipPromptOverlay(null);
-            if (typeof nextCallback === 'function') nextCallback();
-          }, 10000);
-        } else {
-          if (typeof nextCallback === 'function') nextCallback();
-        }
-      };
-
       const [deleteHistoryItem, setDeleteHistoryItem] = useState(null);
       const [deletePasswordInput, setDeletePasswordInput] = useState('');
       const [deletePasswordError, setDeletePasswordError] = useState('');
+
+      const [teacherActiveTab, setTeacherActiveTab] = useState('quizzes');
+      const [selectedGradeFilter, setSelectedGradeFilter] = useState('all');
+      const [editingQuiz, setEditingQuiz] = useState(null);
+      const [confirmDeleteState, setConfirmDeleteState] = useState(null);
+      const [teacherDuplicateModal, setTeacherDuplicateModal] = useState(null);
+      const [cloneConflictModal, setCloneConflictModal] = useState(null);
+      const [deleteTeacherModal, setDeleteTeacherModal] = useState(null);
+      const [deleteTeacherPassInput, setDeleteTeacherPassInput] = useState('');
+      const [deleteTeacherPassError, setDeleteTeacherPassError] = useState('');
+      const [deletedTeachersHistory, setDeletedTeachersHistory] = useState(() => {
+        try {
+          const saved = localStorage.getItem('edumath_deleted_teachers_v1');
+          return saved ? JSON.parse(saved) : [];
+        } catch (e) {
+          return [];
+        }
+      });
+
+      useEffect(() => {
+        try { localStorage.setItem('edumath_deleted_teachers_v1', JSON.stringify(deletedTeachersHistory)); } catch (e) {}
+      }, [deletedTeachersHistory]);
 
       useEffect(() => {
         if (!studentActiveQuiz || quizSubmitted) return;
@@ -1261,52 +1264,74 @@
         return () => clearInterval(timer);
       }, [studentActiveQuiz, quizSubmitted, timeLeft]);
 
+      const triggerVipNextAction = (nextCallback) => {
+        if (currentStudent && !currentStudent.isPremium) {
+          setVipPromptOverlay({
+            message: 'Nâng cấp tài khoản VIP để trải nghiệm tốt hơn'
+          });
+          setTimeout(() => {
+            setVipPromptOverlay(null);
+            if (typeof nextCallback === 'function') nextCallback();
+          }, 10000);
+        } else if (typeof nextCallback === 'function') {
+          nextCallback();
+        }
+      };
+
       const handleResetData = () => {
         setQuizzes(INITIAL_QUIZZES);
-        showToast('Đã khôi phục kho đề mẫu mặc định!', 'info');
+        setTeachersList(DEFAULT_TEACHERS);
+        setRegisteredStudents(DEFAULT_STUDENTS);
+        setSubmissionHistory([]);
+        showToast('Đã khôi phục dữ liệu mẫu ban đầu!', 'info');
       };
 
       const handleStudentLogin = (phone, password) => {
-        const found = registeredStudents.find(s => s.phone === phone && s.password === password);
+        const cleanPhone = String(phone || '').trim();
+        const cleanPass = String(password || '').trim();
+        const found = registeredStudents.find(
+          s => String(s.phone || '').trim() === cleanPhone && String(s.password || '').trim() === cleanPass
+        );
         if (!found) {
           showToast('Sai số điện thoại hoặc mật khẩu học sinh!', 'info');
           return;
         }
         setCurrentStudent(found);
         setStudentGrade(found.grade || '12');
-        showToast(`Chào mừng ${found.name} đăng nhập thành công!`, 'success');
+        showToast(`Chào mừng ${found.name} quay trở lại!`, 'success');
       };
 
       const handleStudentRegister = (name, phone, password, grade, classCode) => {
-        if (registeredStudents.some(s => s.phone === phone)) {
-          showToast('Số điện thoại này đã được đăng ký!', 'info');
+        const cleanPhone = String(phone || '').trim();
+        const cleanCode = String(classCode || 'GV-HANH').trim().toUpperCase();
+        if (registeredStudents.some(s => String(s.phone || '').trim() === cleanPhone)) {
+          showToast('Số điện thoại này đã được đăng ký tài khoản học sinh!', 'info');
           return false;
         }
-        const isDefaultClass = classCode === 'GV-HANH';
         const newStudent = {
-          name,
-          phone,
-          password,
-          grade,
-          classCode,
-          classApproved: isDefaultClass,
+          name: name.trim(),
+          phone: cleanPhone,
+          password: password.trim(),
+          grade: grade || '12',
+          classCode: cleanCode,
+          classApproved: cleanCode === 'GV-HANH',
           isPremium: false,
           pendingVip: false
         };
-        setRegisteredStudents(prev => [newStudent, ...prev]);
-        saveToCloud('students', phone, newStudent);
+        setRegisteredStudents(prev => [...prev, newStudent]);
+        saveToCloud('students', cleanPhone, newStudent);
         setCurrentStudent(newStudent);
-        setStudentGrade(grade);
+        setStudentGrade(newStudent.grade);
         showToast(
-          isDefaultClass
-            ? 'Đăng ký thành công! Bạn đã vào lớp GV-HANH.'
-            : `Đăng ký thành công! Đã gửi yêu cầu duyệt vào lớp ${classCode}.`,
+          cleanCode === 'GV-HANH'
+            ? `Đăng ký thành công! Chào mừng ${newStudent.name}!`
+            : `Đăng ký thành công! Yêu cầu vào lớp ${cleanCode} đang chờ Giáo viên duyệt.`,
           'success'
         );
         return true;
       };
 
-      const handleStudentLogout = () => {
+      const signOutStudentAccount = () => {
         setCurrentStudent(null);
         setStudentActiveQuiz(null);
         showToast('Đã đăng xuất tài khoản học sinh.', 'info');
@@ -1353,12 +1378,30 @@
         showToast('Đã xóa bài làm khỏi lịch sử!', 'info');
       };
 
-      const handleTeacherLogin = (phone, password) => {
-        const found = teachersList.find(t => t.phone === phone && t.password === password);
-        if (!found) {
+      const handleTeacherLogin = (phone, password, classCode = '') => {
+        const cleanPhone = String(phone || '').trim();
+        const cleanPass = String(password || '').trim();
+        const cleanCode = String(classCode || '').trim().toUpperCase();
+
+        const matchedByPhoneAndPass = teachersList.filter(
+          t => String(t.phone || '').trim() === cleanPhone && String(t.password || '').trim() === cleanPass
+        );
+        if (matchedByPhoneAndPass.length === 0) {
           showToast('Sai số điện thoại hoặc mật khẩu Giáo viên!', 'info');
           return;
         }
+
+        let found = matchedByPhoneAndPass[0];
+        if (matchedByPhoneAndPass.length > 1 && cleanCode) {
+          const byCode = matchedByPhoneAndPass.find(t => String(t.classCode || '').trim().toUpperCase() === cleanCode);
+          if (!byCode) {
+            const availableCodes = matchedByPhoneAndPass.map(t => t.classCode).join(', ');
+            showToast(`SĐT này quản lý các mã lớp: ${availableCodes}. Vui lòng nhập đúng Mã lớp muốn vào!`, 'info');
+            return;
+          }
+          found = byCode;
+        }
+
         if (found.approved === false) {
           showToast('Tài khoản Giáo viên của bạn đang chờ Admin tổng phê duyệt!', 'info');
           return;
@@ -1366,35 +1409,48 @@
         setCurrentTeacher(found);
         setShowTeacherModal(false);
         setRole('teacher');
-        showToast(`Xin chào ${found.name}!`, 'success');
+        showToast(`Xin chào ${found.name} (Lớp: ${found.classCode})!`, 'success');
       };
 
-      const handleTeacherRegister = (data, autoApprove = false) => {
+      const handleTeacherRegister = (data, autoApprove = true) => {
+        const cleanName = String(data.name || '').trim();
         const cleanPhone = String(data.phone || '').trim();
         const cleanCode = String(data.classCode || '').trim().toUpperCase();
-        if (teachersList.some(t => t.phone === cleanPhone)) {
-          showToast('Số điện thoại Giáo viên này đã tồn tại!', 'info');
+
+        // Chỉ kiểm tra trùng Mã lớp (1 giáo viên có thể dùng chung SĐT và Họ tên để mở nhiều mã lớp khác nhau)
+        const dupCodeTeacher = teachersList.find(t => String(t.classCode || '').trim().toUpperCase() === cleanCode);
+        if (dupCodeTeacher) {
+          setTeacherDuplicateModal({
+            title: 'Trùng Mã Lớp Đã Tồn Tại',
+            field: 'Mã lớp',
+            value: cleanCode,
+            existingInfo: `${dupCodeTeacher.name} (SĐT: ${dupCodeTeacher.phone})`,
+            suggestion: 'Mã lớp này đã được sử dụng. Nếu thầy/cô mở thêm lớp mới bằng SĐT hiện tại, vui lòng đặt tên Mã lớp khác (VD: GV-TEN-12A2).'
+          });
           return false;
         }
-        if (teachersList.some(t => t.classCode === cleanCode)) {
-          showToast(`Mã lớp "${cleanCode}" đã có giáo viên khác sử dụng!`, 'info');
-          return false;
-        }
+
+        const docKey = `${cleanPhone}_${cleanCode}`;
         const newTeacher = {
-          name: data.name.trim(),
+          id: docKey,
+          name: cleanName,
           school: data.school.trim(),
           phone: cleanPhone,
           password: data.password.trim(),
           classCode: cleanCode,
           isAdmin: false,
-          approved: Boolean(autoApprove)
+          approved: true
         };
         setTeachersList(prev => [...prev, newTeacher]);
-        saveToCloud('teachers', cleanPhone, newTeacher);
+        saveToCloud('teachers', docKey, newTeacher);
+        if (!currentTeacher) {
+          setCurrentTeacher(newTeacher);
+          setShowTeacherModal(false);
+          setRole('teacher');
+          setTeacherActiveTab('quizzes');
+        }
         showToast(
-          autoApprove
-            ? `Đã tạo & kích hoạt tài khoản cho ${newTeacher.name} (Mã lớp: ${cleanCode})!`
-            : 'Đã gửi đề nghị duyệt tài khoản Giáo viên tới Admin tổng!',
+          `Đăng ký lớp ${cleanCode} thành công! Chào mừng ${newTeacher.name} vào Kho Đề Mẫu Chuẩn!`,
           'success'
         );
         return true;
@@ -1404,34 +1460,87 @@
         setTeachersList(prev => prev.map(t => {
           if (t.phone === phone) {
             const updated = { ...t, approved: true };
-            saveToCloud('teachers', phone, updated);
+            saveToCloud('teachers', t.id || `${t.phone}_${t.classCode}`, updated);
             return updated;
           }
           return t;
         }));
-        showToast('Đã duyệt tài khoản Giáo viên đối tác!', 'success');
+        showToast('Đã phê duyệt tài khoản Giáo viên đối tác!', 'success');
       };
 
-      const handleDeleteTeacher = (phone) => {
-        setTeachersList(prev => prev.filter(t => t.phone !== phone));
-        deleteFromCloud('teachers', phone);
-        showToast('Đã xóa tài khoản Giáo viên!', 'info');
+      const handleDeleteTeacher = (teacherOrPhone) => {
+        const targetTeacher = typeof teacherOrPhone === 'object'
+          ? teacherOrPhone
+          : teachersList.find(t => t.phone === teacherOrPhone) || { phone: teacherOrPhone, name: 'Giáo viên đối tác', classCode: '' };
+        setDeleteTeacherModal(targetTeacher);
+        setDeleteTeacherPassInput('');
+        setDeleteTeacherPassError('');
+      };
+
+      const handleConfirmDeleteTeacher = (e) => {
+        e.preventDefault();
+        if (!deleteTeacherModal) return;
+        const adminPass = String(currentTeacher?.password || '123456').trim();
+        if (deleteTeacherPassInput.trim() !== adminPass) {
+          setDeleteTeacherPassError('Mật khẩu Admin không chính xác! Vui lòng kiểm tra lại.');
+          return;
+        }
+        const targetPhone = deleteTeacherModal.phone;
+        const targetCode = deleteTeacherModal.classCode;
+        const archivedRecord = {
+          ...deleteTeacherModal,
+          deletedAt: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) + ' - ' + new Date().toLocaleDateString('vi-VN')
+        };
+        setDeletedTeachersHistory(prev => {
+          const filtered = prev.filter(item => !(item.phone === targetPhone && item.classCode === targetCode));
+          return [archivedRecord, ...filtered];
+        });
+        setTeachersList(prev => prev.filter(t => {
+          if (targetCode) return !(t.phone === targetPhone && t.classCode === targetCode);
+          return t.phone !== targetPhone;
+        }));
+        if (targetCode) {
+          deleteFromCloud('teachers', `${targetPhone}_${targetCode}`);
+        }
+        deleteFromCloud('teachers', targetPhone);
+        setDeleteTeacherModal(null);
+        setDeleteTeacherPassInput('');
+        setDeleteTeacherPassError('');
+        showToast(`Đã chuyển lớp ${targetCode || ''} của ${deleteTeacherModal.name} vào danh sách có thể phục hồi!`, 'info');
+      };
+
+      const handleRestoreTeacher = (archivedTeacher) => {
+        const cleanCode = String(archivedTeacher.classCode || '').trim().toUpperCase();
+        if (teachersList.some(t => String(t.classCode || '').trim().toUpperCase() === cleanCode)) {
+          showToast(`Không thể phục hồi vì Mã lớp "${cleanCode}" đang được tài khoản khác sử dụng!`, 'info');
+          return;
+        }
+        const { deletedAt, ...restoredObj } = archivedTeacher;
+        const docKey = restoredObj.id || `${restoredObj.phone}_${cleanCode}`;
+        const finalTeacher = { ...restoredObj, id: docKey, approved: true };
+        setTeachersList(prev => [finalTeacher, ...prev]);
+        saveToCloud('teachers', docKey, finalTeacher);
+        setDeletedTeachersHistory(prev => prev.filter(item => !(item.phone === archivedTeacher.phone && item.classCode === archivedTeacher.classCode)));
+        showToast(`Đã phục hồi thành công tài khoản ${finalTeacher.name} (Mã lớp: ${cleanCode})!`, 'success');
+      };
+
+      const handlePermanentDeleteArchivedTeacher = (archivedTeacher) => {
+        setDeletedTeachersHistory(prev => prev.filter(item => !(item.phone === archivedTeacher.phone && item.classCode === archivedTeacher.classCode)));
+        showToast(`Đã xóa vĩnh viễn bản lưu của ${archivedTeacher.name}.`, 'info');
       };
 
       const handleUpdateTeacherProfile = (oldPhone, oldClassCode, newData) => {
         const cleanPhone = String(newData.phone || '').trim();
         const cleanCode = String(newData.classCode || '').trim().toUpperCase();
-        if (cleanPhone !== oldPhone && teachersList.some(t => t.phone === cleanPhone)) {
-          showToast('Số điện thoại mới đã được sử dụng bởi giáo viên khác!', 'info');
-          return false;
-        }
-        if (cleanCode !== oldClassCode && teachersList.some(t => t.classCode === cleanCode)) {
-          showToast(`Mã lớp "${cleanCode}" đã tồn tại!`, 'info');
+        if (cleanCode !== oldClassCode && teachersList.some(t => String(t.classCode || '').trim().toUpperCase() === cleanCode)) {
+          showToast(`Mã lớp "${cleanCode}" đã tồn tại! Vui lòng chọn Mã lớp khác.`, 'info');
           return false;
         }
 
+        const newDocKey = `${cleanPhone}_${cleanCode}`;
         const updatedTeacher = {
           ...currentTeacher,
+          id: newDocKey,
           name: newData.name.trim(),
           school: newData.school.trim(),
           phone: cleanPhone,
@@ -1440,12 +1549,15 @@
         };
 
         setCurrentTeacher(updatedTeacher);
-        setTeachersList(prev => prev.map(t => t.phone === oldPhone ? updatedTeacher : t));
-        if (cleanPhone !== oldPhone) deleteFromCloud('teachers', oldPhone);
-        saveToCloud('teachers', cleanPhone, updatedTeacher);
+        setTeachersList(prev => prev.map(t => (t.phone === oldPhone && t.classCode === oldClassCode) ? updatedTeacher : t));
+        if (cleanPhone !== oldPhone || cleanCode !== oldClassCode) {
+          deleteFromCloud('teachers', `${oldPhone}_${oldClassCode}`);
+          deleteFromCloud('teachers', oldPhone);
+        }
+        saveToCloud('teachers', newDocKey, updatedTeacher);
 
         setQuizzes(prev => prev.map(q => {
-          if (q.ownerPhone === oldPhone || q.classCode === oldClassCode) {
+          if (q.classCode === oldClassCode) {
             const uq = { ...q, ownerPhone: cleanPhone, ownerName: updatedTeacher.name, classCode: cleanCode };
             saveToCloud('quizzes', uq.id, uq);
             return uq;
@@ -1541,7 +1653,7 @@
 
           (studentActiveQuiz.part1 || []).forEach((q, idx) => {
             if (userAnswers[`p1_${idx}`] === q.correctAnswer) {
-              totalScore += 0.25;
+              totalScore += 0.5;
               correct += 1;
             }
           });
@@ -1678,18 +1790,68 @@
         setEditingQuiz(null);
       };
 
-      const handleCloneSampleQuiz = (sampleQuiz) => {
+      const executeCloneSampleQuiz = (sampleQuiz, mode = 'new', existingQuiz = null) => {
         if (!currentTeacher) return;
+        const baseStampedTitle = `${sampleQuiz.title} (${currentTeacher.name})`;
         const cloned = JSON.parse(JSON.stringify(sampleQuiz));
-        cloned.id = 'q' + cloned.grade + '-' + Date.now();
         cloned.ownerPhone = currentTeacher.phone;
         cloned.ownerName = currentTeacher.name;
         cloned.classCode = currentTeacher.classCode;
         cloned.isSample = false;
-        cloned.title = `${sampleQuiz.title} (${currentTeacher.name})`;
-        setQuizzes(prev => [cloned, ...prev]);
-        saveToCloud('quizzes', cloned.id, cloned);
-        showToast(`Đã nhân bản & đóng dấu "${currentTeacher.name}" về kho đề của bạn!`, 'success');
+
+        if (mode === 'overwrite' && existingQuiz) {
+          cloned.id = existingQuiz.id;
+          cloned.title = existingQuiz.title;
+          setQuizzes(prev => prev.map(q => q.id === existingQuiz.id ? cloned : q));
+          saveToCloud('quizzes', cloned.id, cloned);
+          showToast(`Đã ghi đè cập nhật đề "${cloned.title}" trong kho riêng của bạn!`, 'success');
+        } else if (mode === 'copy') {
+          const myExistingTitles = new Set(
+            quizzes
+              .filter(q => q.classCode === currentTeacher.classCode || q.ownerPhone === currentTeacher.phone)
+              .map(q => String(q.title || '').trim().toLowerCase())
+          );
+          let copyIndex = 2;
+          let candidateTitle = `${baseStampedTitle} - Bản copy ${copyIndex}`;
+          while (myExistingTitles.has(candidateTitle.toLowerCase())) {
+            copyIndex++;
+            candidateTitle = `${baseStampedTitle} - Bản copy ${copyIndex}`;
+          }
+          cloned.id = 'q' + cloned.grade + '-' + Date.now();
+          cloned.title = candidateTitle;
+          setQuizzes(prev => [cloned, ...prev]);
+          saveToCloud('quizzes', cloned.id, cloned);
+          showToast(`Đã tạo bản copy mới "${cloned.title}" về kho đề riêng!`, 'success');
+        } else {
+          cloned.id = 'q' + cloned.grade + '-' + Date.now();
+          cloned.title = baseStampedTitle;
+          setQuizzes(prev => [cloned, ...prev]);
+          saveToCloud('quizzes', cloned.id, cloned);
+          showToast(`Đã nhân bản & đóng dấu "${currentTeacher.name}" về kho đề của bạn!`, 'success');
+        }
+      };
+
+      const handleCloneSampleQuiz = (sampleQuiz) => {
+        if (!currentTeacher) return;
+        const expectedTitle = `${sampleQuiz.title} (${currentTeacher.name})`.trim().toLowerCase();
+        const rawSampleTitle = String(sampleQuiz.title || '').trim().toLowerCase();
+
+        const existingMatch = quizzes.find(q => {
+          const isOwnedByMe = q.classCode === currentTeacher.classCode || q.ownerPhone === currentTeacher.phone;
+          if (!isOwnedByMe) return false;
+          const qTitle = String(q.title || '').trim().toLowerCase();
+          return qTitle === expectedTitle || qTitle === rawSampleTitle;
+        });
+
+        if (existingMatch) {
+          setCloneConflictModal({
+            sampleQuiz,
+            existingQuiz: existingMatch
+          });
+          return;
+        }
+
+        executeCloneSampleQuiz(sampleQuiz, 'new');
       };
 
       const handleImportQuizFile = (e) => {
@@ -1870,6 +2032,16 @@
                 onApproveTeacher={handleApproveTeacher}
                 onUpdateTeacherProfile={handleUpdateTeacherProfile}
                 onDeleteTeacher={handleDeleteTeacher}
+                deletedTeachersHistory={deletedTeachersHistory}
+                onRestoreTeacher={handleRestoreTeacher}
+                onPermanentDeleteArchivedTeacher={handlePermanentDeleteArchivedTeacher}
+                deleteTeacherModal={deleteTeacherModal}
+                setDeleteTeacherModal={setDeleteTeacherModal}
+                deleteTeacherPassInput={deleteTeacherPassInput}
+                setDeleteTeacherPassInput={setDeleteTeacherPassInput}
+                deleteTeacherPassError={deleteTeacherPassError}
+                setDeleteTeacherPassError={setDeleteTeacherPassError}
+                onConfirmDeleteTeacher={handleConfirmDeleteTeacher}
                 onCloneSampleQuiz={handleCloneSampleQuiz}
                 quizzes={quizzes}
                 activeTab={teacherActiveTab}
@@ -1906,7 +2078,7 @@
                   currentStudent={currentStudent}
                   teachersList={teachersList}
                   submissionHistory={submissionHistory}
-                  onLogout={handleStudentLogout}
+                  onLogout={signOutStudentAccount}
                   onRequestVip={handleRequestVip}
                   onUpdateProfile={handleUpdateStudentProfile}
                   onPromptDeleteHistory={(record) => {
@@ -1979,8 +2151,133 @@
             isOpen={showTeacherModal}
             onClose={() => setShowTeacherModal(false)}
             onLogin={handleTeacherLogin}
-            onRegisterTeacher={(data) => handleTeacherRegister(data, false)}
+            onRegisterTeacher={(data) => handleTeacherRegister(data, true)}
           />
+
+          {teacherDuplicateModal && (
+            <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/75 backdrop-blur-sm p-4">
+              <div className="bg-white rounded-3xl border-2 border-rose-300 shadow-2xl max-w-md w-full overflow-hidden">
+                <div className="bg-gradient-to-r from-rose-600 to-amber-600 p-5 text-white flex items-center justify-between">
+                  <div className="flex items-center space-x-2.5">
+                    <div className="p-2 bg-white/20 rounded-xl">
+                      <AlertCircle className="w-6 h-6 text-yellow-200" />
+                    </div>
+                    <div>
+                      <h4 className="font-extrabold text-base">{teacherDuplicateModal.title}</h4>
+                      <p className="text-[11px] text-rose-100">Không thể hoàn tất đăng ký do dữ liệu đã tồn tại</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTeacherDuplicateModal(null)}
+                    className="text-white/80 hover:text-white p-1 rounded-full transition"
+                  >
+                    <XCircle className="w-6 h-6" />
+                  </button>
+                </div>
+
+                <div className="p-5 space-y-3 text-xs">
+                  <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3.5 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600 font-semibold">Thông tin bị trùng:</span>
+                      <span className="bg-rose-600 text-white font-bold px-2.5 py-0.5 rounded-md">
+                        {teacherDuplicateModal.field}: {teacherDuplicateModal.value}
+                      </span>
+                    </div>
+                    <p className="text-slate-700 pt-1">
+                      Đã thuộc về tài khoản: <b className="text-slate-900">{teacherDuplicateModal.existingInfo}</b>
+                    </p>
+                  </div>
+
+                  <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 text-amber-950 leading-relaxed">
+                    <b>💡 Hướng dẫn xử lý:</b> {teacherDuplicateModal.suggestion}
+                  </div>
+
+                  <div className="flex justify-end pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setTeacherDuplicateModal(null)}
+                      className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-md transition"
+                    >
+                      Đã Hiểu & Quay Lại Chỉnh Sửa
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {cloneConflictModal && (
+            <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/75 backdrop-blur-sm p-4">
+              <div className="bg-white rounded-3xl border-2 border-amber-300 shadow-2xl max-w-md w-full overflow-hidden">
+                <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 p-5 text-white flex items-center justify-between">
+                  <div className="flex items-center space-x-2.5">
+                    <div className="p-2 bg-white/20 rounded-xl">
+                      <Copy className="w-6 h-6 text-yellow-100" />
+                    </div>
+                    <div>
+                      <h4 className="font-extrabold text-base">Đề Thi Đã Tồn Tại Trong Kho Riêng</h4>
+                      <p className="text-[11px] text-amber-100">Phát hiện trùng tên đề trong Kho Đề Riêng Của Tôi</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCloneConflictModal(null)}
+                    className="text-white/80 hover:text-white p-1 rounded-full transition"
+                  >
+                    <XCircle className="w-6 h-6" />
+                  </button>
+                </div>
+
+                <div className="p-5 space-y-4 text-xs">
+                  <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 space-y-1.5">
+                    <p className="text-slate-700">
+                      Đề thi <b className="text-slate-950">"{cloneConflictModal.existingQuiz.title}"</b> đã có sẵn trong kho đề riêng của thầy/cô.
+                    </p>
+                    <p className="font-bold text-indigo-900 text-sm pt-1">
+                      Thầy(cô) muốn ghi đè hay tạo với 1 bản copy khác?
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const { sampleQuiz, existingQuiz } = cloneConflictModal;
+                        setCloneConflictModal(null);
+                        executeCloneSampleQuiz(sampleQuiz, 'overwrite', existingQuiz);
+                      }}
+                      className="flex-1 py-2.5 px-3 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-sm transition flex items-center justify-center gap-1"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Ghi đè đề cũ</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const { sampleQuiz } = cloneConflictModal;
+                        setCloneConflictModal(null);
+                        executeCloneSampleQuiz(sampleQuiz, 'copy');
+                      }}
+                      className="flex-1 py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition flex items-center justify-center gap-1"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Tạo 1 bản copy khác</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setCloneConflictModal(null)}
+                    className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-semibold transition"
+                  >
+                    Hủy bỏ
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {confirmDeleteState && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
@@ -2204,6 +2501,7 @@
       const [isRegisterMode, setIsRegisterMode] = useState(false);
       const [phone, setPhone] = useState('');
       const [password, setPassword] = useState('');
+      const [loginClassCode, setLoginClassCode] = useState('');
 
       const [tName, setTName] = useState('');
       const [tSchool, setTSchool] = useState('');
@@ -2215,7 +2513,7 @@
 
       const handleSubmit = (e) => {
         e.preventDefault();
-        onLogin(phone.trim(), password.trim());
+        onLogin(phone.trim(), password.trim(), loginClassCode.trim().toUpperCase());
       };
 
       const handleRegisterSubmit = (e) => {
@@ -2254,7 +2552,7 @@
               </div>
               <h3 className="text-xl font-bold">{isRegisterMode ? 'Đăng Ký Tài Khoản Giáo Viên' : 'Xác Thực Quyền Giáo Viên'}</h3>
               <p className="text-xs text-amber-100 mt-1">
-                {isRegisterMode ? 'Điền thông tin bên dưới để gửi đề nghị duyệt tài khoản' : 'Nhập tài khoản Giáo viên để mở khóa giao diện quản lý'}
+                {isRegisterMode ? 'Đăng ký xong sẽ tự động vào ngay Kho Đề Mẫu Chuẩn để nhân bản đề' : 'Nhập tài khoản Giáo viên để mở khóa giao diện quản lý'}
               </p>
 
               <div className="flex bg-amber-950/30 p-1 rounded-xl border border-white/20 mt-4">
@@ -2304,6 +2602,18 @@
                     required
                   />
                 </div>
+                <div>
+                  <label className="block text-xs font-bold text-indigo-800 mb-1">
+                    🔑 Mã lớp (Nếu SĐT quản lý nhiều lớp)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Bỏ trống nếu chỉ có 1 lớp, hoặc nhập VD: GV-NAM-12A2"
+                    value={loginClassCode}
+                    onChange={(e) => setLoginClassCode(e.target.value.toUpperCase())}
+                    className="w-full bg-indigo-50/60 border border-indigo-200 rounded-xl px-3.5 py-2 text-xs font-mono font-bold uppercase focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
                 <div className="flex items-center space-x-3 pt-2">
                   <button type="button" onClick={onClose} className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all">
                     Hủy bỏ
@@ -2342,8 +2652,8 @@
                     Hủy bỏ
                   </button>
                   <button type="submit" className="flex-[2] py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md transition flex items-center justify-center gap-1.5">
-                    <Send className="w-3.5 h-3.5" />
-                    <span>Đề nghị duyệt</span>
+                    <CheckCircle className="w-3.5 h-3.5" />
+                    <span>Đăng Ký & Vào Kho Đề Ngay</span>
                   </button>
                 </div>
               </form>
@@ -2360,6 +2670,16 @@
       onApproveTeacher,
       onUpdateTeacherProfile,
       onDeleteTeacher,
+      deletedTeachersHistory = [],
+      onRestoreTeacher,
+      onPermanentDeleteArchivedTeacher,
+      deleteTeacherModal,
+      setDeleteTeacherModal,
+      deleteTeacherPassInput,
+      setDeleteTeacherPassInput,
+      deleteTeacherPassError,
+      setDeleteTeacherPassError,
+      onConfirmDeleteTeacher,
       onCloneSampleQuiz,
       quizzes,
       activeTab,
@@ -2385,7 +2705,7 @@
       showToast
     }) {
       const isMainAdmin = Boolean(currentTeacher?.isAdmin || currentTeacher?.phone === '0906481485');
-      const [quizScope, setQuizScope] = useState('mine');
+      const [quizScope, setQuizScope] = useState('sample');
       const [showAdminRegTeacherModal, setShowAdminRegTeacherModal] = useState(false);
       const [showTeacherProfileModal, setShowTeacherProfileModal] = useState(false);
 
@@ -2810,6 +3130,27 @@
             </div>
           )}
 
+          {activeTab === 'create' && (
+            <QuizFormBuilder
+              isMainAdmin={isMainAdmin}
+              editingQuiz={editingQuiz}
+              onSave={onSaveQuiz}
+              onExportSingleQuiz={onExportSingleQuiz}
+              onCancel={() => { setEditingQuiz(null); setActiveTab('quizzes'); }}
+              showToast={showToast}
+            />
+          )}
+
+          {activeTab === 'ctm' && (
+            <CustomTemplateMatrixBuilder
+              isMainAdmin={isMainAdmin}
+              editingQuiz={editingQuiz}
+              onSave={onSaveQuiz}
+              onCancel={() => { setEditingQuiz(null); setActiveTab('quizzes'); }}
+              showToast={showToast}
+            />
+          )}
+
           {actionVerifyModal && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
               <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-sm w-full overflow-hidden p-6 space-y-4">
@@ -2931,7 +3272,22 @@
                         filteredStudentsList.map((student, idx) => (
                           <tr key={student.phone} className="hover:bg-slate-50">
                             <td className="px-5 py-4 text-slate-400 font-semibold">{idx + 1}</td>
-                            <td className="px-5 py-4 font-bold text-slate-900">{student.name}</td>
+                            <td className="px-5 py-4 font-bold text-slate-900">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span>{student.name}</span>
+                                {!isMainAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteState(student)}
+                                    className="px-2 py-0.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-md text-[11px] font-semibold transition inline-flex items-center gap-1"
+                                    title="Mời học sinh ra khỏi lớp và chuyển về lớp mặc định GV-HANH"
+                                  >
+                                    <LogOut className="w-3 h-3" />
+                                    <span>Mời ra khỏi lớp</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
                             <td className="px-5 py-4"><span className="bg-indigo-100 text-indigo-800 px-2.5 py-1 rounded-md font-bold">Khối {student.grade}</span></td>
                             <td className="px-5 py-4 font-mono font-bold text-sm">{student.phone}</td>
                             <td className="px-5 py-4">
@@ -2962,9 +3318,11 @@
                                   Đổi MK
                                 </button>
                               )}
-                              <button onClick={() => setConfirmDeleteState(student)} className="p-1 text-rose-600 hover:bg-rose-50 rounded-lg">
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                              {isMainAdmin && (
+                                <button onClick={() => setConfirmDeleteState(student)} className="p-1 text-rose-600 hover:bg-rose-50 rounded-lg" title="Xóa tài khoản học sinh">
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))
@@ -2972,6 +3330,109 @@
                     </tbody>
                   </table>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'results' && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                <div>
+                  <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+                    <BarChart2 className="w-5 h-5 text-indigo-600" />
+                    Bảng Điểm Học Sinh Lớp {currentTeacher.classCode}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Hiển thị <b>{filteredClassHistory.length}</b> / {classHistory.length} lượt nộp bài của lớp
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs">
+                    <span className="font-bold text-slate-600">Từ ngày:</span>
+                    <input
+                      type="date"
+                      value={fromDate}
+                      onChange={(e) => setFromDate(e.target.value)}
+                      className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <span className="font-bold text-slate-600 ml-1">Đến ngày:</span>
+                    <input
+                      type="date"
+                      value={toDate}
+                      onChange={(e) => setToDate(e.target.value)}
+                      className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    {(fromDate || toDate) && (
+                      <button
+                        type="button"
+                        onClick={() => { setFromDate(''); setToDate(''); }}
+                        className="ml-1 px-2 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-[11px] font-bold transition"
+                        title="Xóa lọc ngày"
+                      >
+                        Tất cả
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleExportFilteredHistoryCSV}
+                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5 transition"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Xuất Excel / CSV ({filteredClassHistory.length})</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-slate-700">
+                  <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200 uppercase">
+                    <tr>
+                      <th className="px-4 py-3">Học Sinh</th>
+                      <th className="px-4 py-3">Khối</th>
+                      <th className="px-4 py-3">Mã Lớp</th>
+                      <th className="px-4 py-3">Đề Thi</th>
+                      <th className="px-4 py-3 text-center">Thời Gian Đã Làm</th>
+                      <th className="px-4 py-3 text-center">Điểm Số</th>
+                      <th className="px-4 py-3 text-right">Thời Gian Nộp</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredClassHistory.length === 0 ? (
+                      <tr><td colSpan="7" className="text-center py-8 text-slate-400">Không có dữ liệu bài làm trong khoảng thời gian đã chọn</td></tr>
+                    ) : (
+                      filteredClassHistory.map((sub, i) => (
+                        <tr key={sub.id || i} className="hover:bg-slate-50">
+                          <td className="px-4 py-3 font-bold text-slate-900">{sub.studentName}</td>
+                          <td className="px-4 py-3">Khối {sub.grade}</td>
+                          <td className="px-4 py-3 font-mono font-bold text-indigo-700">{sub.classCode || 'GV-HANH'}</td>
+                          <td className="px-4 py-3 font-medium">
+                            {sub.quizTitle}
+                            {sub.isCustomPractice ? (
+                              <span className="ml-2 bg-teal-100 text-teal-800 border border-teal-200 px-2 py-0.5 rounded-md font-bold text-[10px]">
+                                Luyện chuyên đề
+                              </span>
+                            ) : sub.isShuffledExam && (
+                              <span className="ml-2 bg-purple-100 text-purple-800 border border-purple-200 px-2 py-0.5 rounded-md font-bold text-[10px]">
+                                Xáo đề mới
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-center">
+                            <span className="bg-slate-100 text-slate-700 border border-slate-200 font-semibold px-2.5 py-1 rounded-md inline-flex items-center gap-1">
+                              <Clock className="w-3 h-3 text-indigo-600" />
+                              {sub.timeSpentText || (sub.timeSpentSeconds ? `${Math.max(1, Math.round(sub.timeSpentSeconds / 60))} phút` : '--')}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-center"><span className="bg-emerald-100 text-emerald-800 font-extrabold px-2.5 py-1 rounded-md">{sub.score} / 10</span></td>
+                          <td className="px-4 py-3 text-right text-slate-500">{sub.submittedAt}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}
@@ -3046,7 +3507,7 @@
                         const vipPercent = totalStudents > 0 ? Math.round((vipStudents / totalStudents) * 100) : 0;
 
                         return (
-                          <tr key={t.phone} className="hover:bg-slate-50">
+                          <tr key={`${t.phone}_${t.classCode}`} className="hover:bg-slate-50">
                             <td className="px-4 py-3 font-bold text-slate-900">{t.name}</td>
                             <td className="px-4 py-3 text-slate-600">{t.school}</td>
                             <td className="px-4 py-3 font-mono font-bold">{t.phone}</td>
@@ -3071,7 +3532,7 @@
                             </td>
                             <td className="px-4 py-3 text-right">
                               {!t.isAdmin && (
-                                <button onClick={() => onDeleteTeacher(t.phone)} className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg">
+                                <button onClick={() => onDeleteTeacher(t)} className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg">
                                   <Trash2 className="w-4 h-4" />
                                 </button>
                               )}
@@ -3083,6 +3544,60 @@
                   </table>
                 </div>
               </div>
+
+              {deletedTeachersHistory.length > 0 && (
+                <div className="bg-emerald-50/60 rounded-2xl border-2 border-dashed border-emerald-300 p-5 shadow-sm space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <h4 className="font-bold text-emerald-950 text-sm flex items-center gap-2">
+                      <RefreshCw className="w-4 h-4 text-emerald-600" />
+                      <span>Danh Sách Giáo Viên Đối Tác Đã Xóa — Có Thể Phục Hồi ({deletedTeachersHistory.length})</span>
+                    </h4>
+                    <span className="text-[11px] text-emerald-800 font-medium">Bấm "Phục hồi" nếu Admin lỡ thao tác xóa nhầm</span>
+                  </div>
+
+                  <div className="overflow-x-auto bg-white rounded-xl border border-emerald-200">
+                    <table className="w-full text-left text-xs text-slate-700">
+                      <thead className="bg-emerald-50 text-emerald-900 font-bold border-b border-emerald-200 uppercase">
+                        <tr>
+                          <th className="px-4 py-2.5">Giáo Viên</th>
+                          <th className="px-4 py-2.5">SĐT</th>
+                          <th className="px-4 py-2.5">Mã Lớp</th>
+                          <th className="px-4 py-2.5">Thời Điểm Xóa</th>
+                          <th className="px-4 py-2.5 text-right">Thao Tác</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {deletedTeachersHistory.map((item) => (
+                          <tr key={`${item.phone}_${item.classCode}`} className="hover:bg-slate-50">
+                            <td className="px-4 py-3 font-bold text-slate-900">{item.name} <span className="font-normal text-slate-500">({item.school})</span></td>
+                            <td className="px-4 py-3 font-mono font-bold">{item.phone}</td>
+                            <td className="px-4 py-3"><span className="bg-slate-200 text-slate-800 font-mono font-bold px-2 py-0.5 rounded">{item.classCode}</span></td>
+                            <td className="px-4 py-3 text-slate-500">{item.deletedAt || '--'}</td>
+                            <td className="px-4 py-3 text-right space-x-2">
+                              <button
+                                type="button"
+                                onClick={() => onRestoreTeacher && onRestoreTeacher(item)}
+                                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-sm inline-flex items-center gap-1 transition"
+                              >
+                                <RefreshCw className="w-3.5 h-3.5" />
+                                <span>Phục hồi</span>
+                              </button>
+                              <button disabled
+                                type="button"
+                                onClick={() => onPermanentDeleteArchivedTeacher && onPermanentDeleteArchivedTeacher(item)}
+                                className="px-2.5 py-1.5 bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-700 rounded-lg text-xs font-semibold transition"
+                                title="Xóa hẳn khỏi thùng rác"
+                              >
+                                Xóa hẳn
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -3242,134 +3757,67 @@
             </div>
           )}
 
-          {activeTab === 'create' && (
-            <QuizFormBuilder
-              isMainAdmin={isMainAdmin}
-              editingQuiz={editingQuiz}
-              onSave={onSaveQuiz}
-              onExportSingleQuiz={onExportSingleQuiz}
-              onCancel={() => setActiveTab('quizzes')}
-              showToast={showToast}
-            />
-          )}
-
-          {activeTab === 'ctm' && (
-            <CustomTemplateMatrixBuilder
-              isMainAdmin={isMainAdmin}
-              editingQuiz={editingQuiz}
-              onSave={onSaveQuiz}
-              onCancel={() => setActiveTab('quizzes')}
-              showToast={showToast}
-            />
-          )}
-
-          {activeTab === 'results' && (
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-5 border-b border-slate-100 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
-                <div>
-                  <h3 className="font-bold text-slate-900 text-base">
-                    Bảng Điểm Học Sinh Lớp {currentTeacher.classCode}
-                    <span className="ml-2 text-xs font-semibold bg-indigo-100 text-indigo-800 px-2.5 py-0.5 rounded-full">
-                      {filteredClassHistory.length} lượt làm bài
-                    </span>
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">Ghi nhận tất cả lượt làm bài (Xáo Đề Mới, Luyện Chuyên Đề, Đề Gốc)</p>
+          {deleteTeacherModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4">
+              <div className="bg-white rounded-3xl border border-rose-200 shadow-2xl max-w-sm w-full overflow-hidden p-6 space-y-4">
+                <div className="flex items-center space-x-3 text-rose-600">
+                  <div className="p-2.5 bg-rose-100 rounded-2xl">
+                    <Lock className="w-6 h-6 text-rose-600" />
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-base text-slate-900">Xác Nhận Xóa Giáo Viên Đối Tác</h4>
+                    <p className="text-[11px] text-slate-500">Yêu cầu mật khẩu Admin để bảo vệ dữ liệu hệ thống</p>
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-                  <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs">
-                    <span className="font-bold text-slate-600">Từ ngày:</span>
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs space-y-1">
+                  <p className="font-bold text-slate-900">{deleteTeacherModal.name}</p>
+                  <p className="text-slate-600">
+                    SĐT: <span className="font-mono font-bold">{deleteTeacherModal.phone}</span>
+                    {deleteTeacherModal.classCode && (
+                      <> • Mã lớp: <span className="font-mono font-bold text-indigo-700">{deleteTeacherModal.classCode}</span></>
+                    )}
+                  </p>
+                </div>
+
+                <form onSubmit={onConfirmDeleteTeacher} className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Nhập mật khẩu Admin để xác nhận xóa:
+                    </label>
                     <input
-                      type="date"
-                      value={fromDate}
-                      onChange={(e) => setFromDate(e.target.value)}
-                      className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      type="password"
+                      autoFocus
+                      required
+                      placeholder="Nhập mật khẩu Admin..."
+                      value={deleteTeacherPassInput}
+                      onChange={(e) => {
+                        setDeleteTeacherPassInput(e.target.value);
+                        setDeleteTeacherPassError('');
+                      }}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-rose-500"
                     />
+                    {deleteTeacherPassError && (
+                      <p className="text-[11px] font-bold text-rose-600 mt-1">{deleteTeacherPassError}</p>
+                    )}
                   </div>
 
-                  <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs">
-                    <span className="font-bold text-slate-600">Đến ngày:</span>
-                    <input
-                      type="date"
-                      value={toDate}
-                      onChange={(e) => setToDate(e.target.value)}
-                      className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-
-                  {(fromDate || toDate) && (
+                  <div className="flex justify-end space-x-2 pt-2">
                     <button
                       type="button"
-                      onClick={() => { setFromDate(''); setToDate(''); }}
-                      className="px-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition"
-                      title="Xóa bộ lọc ngày"
+                      onClick={() => setDeleteTeacherModal(null)}
+                      className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
                     >
-                      Xóa lọc
+                      Hủy bỏ
                     </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={handleExportFilteredHistoryCSV}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-sm transition-all flex items-center gap-1.5"
-                    title="Xuất danh sách điểm đang hiển thị ra file Excel/CSV"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Xuất DS ({filteredClassHistory.length})</span>
-                  </button>
-                </div>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs text-slate-700">
-                  <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200 uppercase">
-                    <tr>
-                      <th className="px-5 py-3">Học Sinh</th>
-                      <th className="px-5 py-3">Khối</th>
-                      <th className="px-5 py-3">Tên Đề</th>
-                      <th className="px-5 py-3">Hình Thức</th>
-                      <th className="px-5 py-3">TG Làm Bài</th>
-                      <th className="px-5 py-3">Thời Điểm Nộp</th>
-                      <th className="px-5 py-3 text-right">Điểm Số</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredClassHistory.length === 0 ? (
-                      <tr><td colSpan="7" className="text-center py-8 text-slate-400">Không có dữ liệu làm bài nào trong khoảng thời gian đã chọn</td></tr>
-                    ) : (
-                      filteredClassHistory.map((sub) => {
-                        const spentLabel = sub.timeSpentText || (sub.timeSpentSeconds ? `${Math.max(1, Math.round(sub.timeSpentSeconds / 60))} phút` : '--');
-                        return (
-                          <tr key={sub.id} className="hover:bg-slate-50">
-                            <td className="px-5 py-4 font-bold text-slate-900">{sub.studentName}</td>
-                            <td className="px-5 py-4"><span className="bg-slate-100 px-2 py-0.5 rounded font-semibold">Khối {sub.grade}</span></td>
-                            <td className="px-5 py-4 font-medium">{sub.quizTitle}</td>
-                            <td className="px-5 py-4">
-                              {sub.isCustomPractice ? (
-                                <span className="bg-amber-100 text-amber-800 px-2 py-0.5 rounded font-bold text-[10px]">Luyện chuyên đề</span>
-                              ) : sub.isShuffledExam ? (
-                                <span className="bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded font-bold text-[10px]">Xáo đề mới</span>
-                              ) : (
-                                <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-bold text-[10px]">Đề gốc</span>
-                              )}
-                            </td>
-                            <td className="px-5 py-4">
-                              <span className="bg-teal-50 text-teal-800 border border-teal-200 px-2.5 py-0.5 rounded-md font-bold inline-flex items-center gap-1">
-                                <Clock className="w-3 h-3 text-teal-600" />
-                                {spentLabel}
-                              </span>
-                            </td>
-                            <td className="px-5 py-4 text-slate-500">{sub.submittedAt}</td>
-                            <td className="px-5 py-4 text-right">
-                              <span className={`font-bold px-2.5 py-1 rounded-lg text-sm ${sub.score >= 8 ? 'bg-emerald-100 text-emerald-800' : sub.score >= 5 ? 'bg-blue-100 text-blue-800' : 'bg-rose-100 text-rose-800'}`}>
-                                {sub.score} / 10
-                              </span>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
+                    <button
+                      type="submit"
+                      className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-md transition"
+                    >
+                      Xác Nhận Xóa
+                    </button>
+                  </div>
+                </form>
               </div>
             </div>
           )}
@@ -3738,7 +4186,7 @@
                 ) : (
                   <button onClick={() => setShowUpgradeModal(true)} className="flex items-center justify-center space-x-1.5 bg-gradient-to-r from-amber-500 to-orange-500 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-md">
                     <Award className="w-4 h-4" />
-                    <span>Điều khoản Nâng Cấp </span>
+                    <span>Điều khoản Nâng Cấp</span>
                   </button>
                 )
               )}
@@ -3975,7 +4423,7 @@
                     <Award className="w-7 h-7 text-yellow-200" />
                   </div>
                   <h3 className="text-lg font-extrabold">Điều Khoản & Quyền Lợi Nâng Cấp VIP</h3>
-                  <p className="text-[11px] text-amber-100 mt-0.5">Mở khóa toàn bộ tính năng học tập nâng cao trên EduMath THPT (Áp dụng cho 1 năm học)</p>
+                  <p className="text-[11px] text-amber-100 mt-0.5">Mở khóa toàn bộ tính năng học tập nâng cao trên EduMath THPT (Trên một năm học)</p>
                 </div>
 
                 <div className="p-5 space-y-4 text-xs">
