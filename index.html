@@ -3,10 +3,27 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>EduMath THPT - Cổng Thông Tin & Luyện Tập Trắc Nghiệm</title>
+  <title>EDUMATH THPT - Cổng Thông Tin & Luyện Tập Trắc Nghiệm</title>
+
+  <!-- Google Fonts: Inter (Chuẩn font giao diện hiện đại, sắc nét trên Windows/Web) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'sans-serif'],
+            display: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+          }
+        }
+      }
+    }
+  </script>
 
   <!-- KaTeX CSS for Math Rendering -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
@@ -54,6 +71,14 @@
       console.warn("Firebase initialization skipped or offline:", e);
     }
   </script>
+  <style>
+    body, button, input, select, textarea {
+      font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+  </style>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased selection:bg-indigo-500 selection:text-white">
   <div id="root"></div>
@@ -1099,6 +1124,11 @@
       const [role, setRole] = useState('student');
       const [isFirebaseSynced, setIsFirebaseSynced] = useState(false);
       const [toast, setToast] = useState(null);
+      const [fontScale, setFontScale] = useState(100);
+
+      useEffect(() => {
+        document.documentElement.style.fontSize = `${fontScale}%`;
+      }, [fontScale]);
 
       const showToast = (message, type = 'info') => {
         setToast({ message, type });
@@ -1190,7 +1220,44 @@
             onSnapshot(collection(window.db, 'teachers'), (snap) => {
               if (!snap.empty) {
                 const cloudTeachers = snap.docs.map(d => d.data());
-                setTeachersList(cloudTeachers);
+                setTeachersList(prev => {
+                  const mergedMap = new Map();
+                  (prev || []).forEach(t => {
+                    const k = t.id || `${String(t.phone || '').trim()}_${String(t.classCode || '').trim().toUpperCase()}`;
+                    mergedMap.set(k, t);
+                  });
+                  cloudTeachers.forEach(t => {
+                    const k = t.id || `${String(t.phone || '').trim()}_${String(t.classCode || '').trim().toUpperCase()}`;
+                    mergedMap.set(k, t);
+                  });
+                  return Array.from(mergedMap.values());
+                });
+              } else {
+                // Nếu Cloud chưa có danh sách GV, tự động đẩy danh sách hiện có lên Cloud để không bao giờ bị mất
+                setTeachersList(prev => {
+                  (prev || []).forEach(t => {
+                    const docKey = t.id || `${String(t.phone || '').trim()}_${String(t.classCode || '').trim().toUpperCase()}`;
+                    saveToCloud('teachers', docKey, { ...t, id: docKey });
+                  });
+                  return prev;
+                });
+              }
+            });
+            onSnapshot(collection(window.db, 'deleted_teachers'), (snap) => {
+              if (!snap.empty) {
+                const cloudDeleted = snap.docs.map(d => d.data());
+                setDeletedTeachersHistory(prev => {
+                  const mergedMap = new Map();
+                  (prev || []).forEach(t => {
+                    const k = `${String(t.phone || '').trim()}_${String(t.classCode || '').trim().toUpperCase()}`;
+                    mergedMap.set(k, t);
+                  });
+                  cloudDeleted.forEach(t => {
+                    const k = `${String(t.phone || '').trim()}_${String(t.classCode || '').trim().toUpperCase()}`;
+                    mergedMap.set(k, t);
+                  });
+                  return Array.from(mergedMap.values());
+                });
               }
             });
             onSnapshot(collection(window.db, 'students'), (snap) => {
@@ -1215,6 +1282,27 @@
 
       const [currentStudent, setCurrentStudent] = useState(null);
       const [currentTeacher, setCurrentTeacher] = useState(null);
+
+      // Tự động đồng bộ tức thì thông tin học sinh đang đăng nhập khi Giáo viên duyệt vào lớp hoặc nâng VIP
+      useEffect(() => {
+        if (!currentStudent?.phone) return;
+        const latest = registeredStudents.find(
+          s => String(s.phone || '').trim() === String(currentStudent.phone).trim()
+        );
+        if (!latest) return;
+        const wasWaiting = currentStudent.classApproved === false && latest.classApproved === true;
+        if (
+          latest.classApproved !== currentStudent.classApproved ||
+          latest.classCode !== currentStudent.classCode ||
+          latest.isPremium !== currentStudent.isPremium ||
+          latest.pendingVip !== currentStudent.pendingVip
+        ) {
+          setCurrentStudent(prev => ({ ...prev, ...latest }));
+          if (wasWaiting) {
+            showToast(`Giáo viên đã duyệt! Bạn đã vào lớp ${latest.classCode} ngay bây giờ!`, 'success');
+          }
+        }
+      }, [registeredStudents, currentStudent]);
       const [showTeacherModal, setShowTeacherModal] = useState(false);
 
       const [studentGrade, setStudentGrade] = useState('12');
@@ -1229,6 +1317,8 @@
       const [deleteHistoryItem, setDeleteHistoryItem] = useState(null);
       const [deletePasswordInput, setDeletePasswordInput] = useState('');
       const [deletePasswordError, setDeletePasswordError] = useState('');
+      const [showVipTermsModal, setShowVipTermsModal] = useState(false);
+      const [vipPaymentStep, setVipPaymentStep] = useState('terms');
 
       const [teacherActiveTab, setTeacherActiveTab] = useState('quizzes');
       const [selectedGradeFilter, setSelectedGradeFilter] = useState('all');
@@ -1417,7 +1507,20 @@
         const cleanPhone = String(data.phone || '').trim();
         const cleanCode = String(data.classCode || '').trim().toUpperCase();
 
-        // Chỉ kiểm tra trùng Mã lớp (1 giáo viên có thể dùng chung SĐT và Họ tên để mở nhiều mã lớp khác nhau)
+        // Kiểm tra trùng Số điện thoại đã đăng ký trên hệ thống
+        const dupPhoneTeacher = teachersList.find(t => String(t.phone || '').trim() === cleanPhone);
+        if (dupPhoneTeacher) {
+          setTeacherDuplicateModal({
+            title: 'Trùng Số Điện Thoại Đã Đăng Ký',
+            field: 'Số điện thoại',
+            value: cleanPhone,
+            existingInfo: `${dupPhoneTeacher.name} (Mã lớp: ${dupPhoneTeacher.classCode})`,
+            suggestion: 'Số điện thoại này đã được đăng ký tài khoản Giáo viên đối tác. Vui lòng dùng số điện thoại khác hoặc đăng nhập bằng SĐT này rồi bấm nút "+ Thêm lớp mới" bên trong trang quản lý!'
+          });
+          return false;
+        }
+
+        // Kiểm tra trùng Mã lớp
         const dupCodeTeacher = teachersList.find(t => String(t.classCode || '').trim().toUpperCase() === cleanCode);
         if (dupCodeTeacher) {
           setTeacherDuplicateModal({
@@ -1425,7 +1528,7 @@
             field: 'Mã lớp',
             value: cleanCode,
             existingInfo: `${dupCodeTeacher.name} (SĐT: ${dupCodeTeacher.phone})`,
-            suggestion: 'Mã lớp này đã được sử dụng. Nếu thầy/cô mở thêm lớp mới bằng SĐT hiện tại, vui lòng đặt tên Mã lớp khác (VD: GV-TEN-12A2).'
+            suggestion: 'Mã lớp này đã được sử dụng. Vui lòng đặt tên Mã lớp khác (VD: GV-TEN-12A2).'
           });
           return false;
         }
@@ -1487,14 +1590,17 @@
         }
         const targetPhone = deleteTeacherModal.phone;
         const targetCode = deleteTeacherModal.classCode;
+        const archiveKey = `${String(targetPhone || '').trim()}_${String(targetCode || '').trim().toUpperCase()}`;
         const archivedRecord = {
           ...deleteTeacherModal,
+          id: deleteTeacherModal.id || archiveKey,
           deletedAt: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) + ' - ' + new Date().toLocaleDateString('vi-VN')
         };
         setDeletedTeachersHistory(prev => {
           const filtered = prev.filter(item => !(item.phone === targetPhone && item.classCode === targetCode));
           return [archivedRecord, ...filtered];
         });
+        saveToCloud('deleted_teachers', archiveKey, archivedRecord);
         setTeachersList(prev => prev.filter(t => {
           if (targetCode) return !(t.phone === targetPhone && t.classCode === targetCode);
           return t.phone !== targetPhone;
@@ -1521,17 +1627,24 @@
         setTeachersList(prev => [finalTeacher, ...prev]);
         saveToCloud('teachers', docKey, finalTeacher);
         setDeletedTeachersHistory(prev => prev.filter(item => !(item.phone === archivedTeacher.phone && item.classCode === archivedTeacher.classCode)));
+        deleteFromCloud('deleted_teachers', `${String(archivedTeacher.phone || '').trim()}_${cleanCode}`);
         showToast(`Đã phục hồi thành công tài khoản ${finalTeacher.name} (Mã lớp: ${cleanCode})!`, 'success');
       };
 
       const handlePermanentDeleteArchivedTeacher = (archivedTeacher) => {
+        const cleanCode = String(archivedTeacher.classCode || '').trim().toUpperCase();
         setDeletedTeachersHistory(prev => prev.filter(item => !(item.phone === archivedTeacher.phone && item.classCode === archivedTeacher.classCode)));
+        deleteFromCloud('deleted_teachers', `${String(archivedTeacher.phone || '').trim()}_${cleanCode}`);
         showToast(`Đã xóa vĩnh viễn bản lưu của ${archivedTeacher.name}.`, 'info');
       };
 
       const handleUpdateTeacherProfile = (oldPhone, oldClassCode, newData) => {
         const cleanPhone = String(newData.phone || '').trim();
         const cleanCode = String(newData.classCode || '').trim().toUpperCase();
+        if (cleanPhone !== oldPhone && teachersList.some(t => String(t.phone || '').trim() === cleanPhone)) {
+          showToast(`Số điện thoại "${cleanPhone}" đã thuộc về tài khoản Giáo viên khác!`, 'info');
+          return false;
+        }
         if (cleanCode !== oldClassCode && teachersList.some(t => String(t.classCode || '').trim().toUpperCase() === cleanCode)) {
           showToast(`Mã lớp "${cleanCode}" đã tồn tại! Vui lòng chọn Mã lớp khác.`, 'info');
           return false;
@@ -1588,15 +1701,19 @@
       };
 
       const handleApproveStudentClass = (phone) => {
+        const cleanPhone = String(phone || '').trim();
         setRegisteredStudents(prev => prev.map(s => {
-          if (s.phone === phone) {
+          if (String(s.phone || '').trim() === cleanPhone) {
             const updated = { ...s, classApproved: true };
-            saveToCloud('students', phone, updated);
+            saveToCloud('students', cleanPhone, updated);
             return updated;
           }
           return s;
         }));
-        showToast('Đã duyệt học sinh vào lớp!', 'success');
+        if (currentStudent && String(currentStudent.phone || '').trim() === cleanPhone) {
+          setCurrentStudent(prev => ({ ...prev, classApproved: true }));
+        }
+        showToast('Đã duyệt học sinh vào lớp ngay lập tức!', 'success');
       };
 
       const handleRejectStudentClass = (phone) => {
@@ -1933,7 +2050,7 @@
                 </div>
                 <div>
                   <h1 className="font-bold text-lg leading-tight flex items-center gap-2">
-                    EduMath THPT
+                    EDUMATH THPT
                     <span className="text-[10px] bg-emerald-500 text-white px-2 py-0.5 rounded-full font-semibold flex items-center gap-1 shadow-sm">
                       <Database className="w-2.5 h-2.5" /> {isFirebaseSynced ? 'Cloud Firebase Active' : 'Auto-Sync Active'} ({registeredStudents.length * 5 + 36} HS)
                     </span>
@@ -1943,6 +2060,33 @@
               </div>
 
               <div className="flex items-center space-x-2">
+                <div className="hidden md:flex items-center bg-indigo-950/50 border border-indigo-400/30 rounded-xl p-1 text-xs" title="Công cụ trình chiếu cho học sinh cuối lớp nhìn rõ">
+                  <button
+                    type="button"
+                    onClick={() => setFontScale(prev => Math.max(90, prev - 10))}
+                    className="px-2 py-1 text-blue-100 hover:text-white hover:bg-white/10 rounded-lg font-bold transition"
+                    title="Thu nhỏ cỡ chữ"
+                  >
+                    A-
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFontScale(100)}
+                    className="px-2 py-1 text-yellow-300 font-mono font-extrabold text-[11px] hover:bg-white/10 rounded-lg transition"
+                    title="Đặt lại cỡ chữ chuẩn 100%"
+                  >
+                    {fontScale}%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFontScale(prev => Math.min(150, prev + 10))}
+                    className="px-2 py-1 text-blue-100 hover:text-white hover:bg-white/10 rounded-lg font-bold transition"
+                    title="Phóng to cỡ chữ trình chiếu (tối đa 150%)"
+                  >
+                    A+
+                  </button>
+                </div>
+
                 <div className="flex items-center space-x-1 bg-indigo-950/40 p-1 rounded-xl border border-indigo-400/30">
                   <button
                     onClick={() => {
@@ -2027,6 +2171,61 @@
             {role === 'teacher' && currentTeacher ? (
               <TeacherView
                 currentTeacher={currentTeacher}
+                onSwitchTeacherClass={(targetTeacherAccount) => {
+                  setCurrentTeacher(targetTeacherAccount);
+                  showToast(`Đã chuyển sang quản lý lớp ${targetTeacherAccount.classCode}!`, 'success');
+                }}
+                onCreateNewClassForCurrentTeacher={(newClassCode) => {
+                  const cleanCode = String(newClassCode || '').trim().toUpperCase();
+                  if (!cleanCode) return false;
+                  const dup = teachersList.find(t => String(t.classCode || '').trim().toUpperCase() === cleanCode);
+                  if (dup) {
+                    setTeacherDuplicateModal({
+                      title: 'Trùng Mã Lớp Đã Tồn Tại',
+                      field: 'Mã lớp',
+                      value: cleanCode,
+                      existingInfo: `${dup.name} (SĐT: ${dup.phone})`,
+                      suggestion: 'Vui lòng đặt tên Mã lớp khác (VD: GV-TEN-12A2).'
+                    });
+                    return false;
+                  }
+                  const docKey = `${currentTeacher.phone}_${cleanCode}`;
+                  const newClassTeacher = {
+                    id: docKey,
+                    name: currentTeacher.name,
+                    school: currentTeacher.school,
+                    phone: currentTeacher.phone,
+                    password: currentTeacher.password,
+                    classCode: cleanCode,
+                    isAdmin: Boolean(currentTeacher.isAdmin),
+                    approved: true
+                  };
+                  setTeachersList(prev => [...prev, newClassTeacher]);
+                  saveToCloud('teachers', docKey, newClassTeacher);
+                  setCurrentTeacher(newClassTeacher);
+                  showToast(`Đã mở thêm lớp mới ${cleanCode} thành công!`, 'success');
+                  return true;
+                }}
+                onTransferQuizToClass={(quiz, targetClassCode, transferMode) => {
+                  const cleanTargetCode = String(targetClassCode || '').trim().toUpperCase();
+                  if (!cleanTargetCode) return;
+                  if (transferMode === 'move') {
+                    const moved = { ...quiz, classCode: cleanTargetCode };
+                    setQuizzes(prev => prev.map(q => q.id === quiz.id ? moved : q));
+                    saveToCloud('quizzes', moved.id, moved);
+                    showToast(`Đã di chuyển đề "${quiz.title}" sang lớp ${cleanTargetCode}!`, 'success');
+                  } else {
+                    const copied = JSON.parse(JSON.stringify(quiz));
+                    copied.id = 'q' + copied.grade + '-' + Date.now();
+                    copied.classCode = cleanTargetCode;
+                    copied.ownerPhone = currentTeacher.phone;
+                    copied.ownerName = currentTeacher.name;
+                    copied.isSample = false;
+                    setQuizzes(prev => [copied, ...prev]);
+                    saveToCloud('quizzes', copied.id, copied);
+                    showToast(`Đã sao chép đề "${quiz.title}" sang lớp ${cleanTargetCode}!`, 'success');
+                  }
+                }}
                 teachersList={teachersList}
                 onRegisterTeacher={handleTeacherRegister}
                 onApproveTeacher={handleApproveTeacher}
@@ -2079,7 +2278,10 @@
                   teachersList={teachersList}
                   submissionHistory={submissionHistory}
                   onLogout={signOutStudentAccount}
-                  onRequestVip={handleRequestVip}
+                  onRequestVip={() => {
+                    setVipPaymentStep('terms');
+                    setShowVipTermsModal(true);
+                  }}
                   onUpdateProfile={handleUpdateStudentProfile}
                   onPromptDeleteHistory={(record) => {
                     setDeleteHistoryItem(record);
@@ -2107,9 +2309,202 @@
             )}
           </main>
 
-          <footer className="bg-white border-t border-slate-200 py-4 text-center text-xs text-slate-500">
-            <p>© 2026 EduMath THPT - Cổng thông tin & Luyện tập Trắc nghiệm Toán Khối 10, 11, 12.</p>
+          <footer class="bg-white border-t border-slate-200 py-4 text-center text-xs text-slate-500">
+            <p>© 2026 EDUMATH THPT - Cổng thông tin & Luyện tập Trắc nghiệm Toán Khối 10, 11, 12.</p>
           </footer>
+
+          {showVipTermsModal && currentStudent && (() => {
+            const transferMemo = `VIP ${currentStudent.phone} ${currentStudent.name}`
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .replace(/đ/g, 'd')
+              .replace(/Đ/g, 'D')
+              .replace(/[^a-zA-Z0-9 ]/g, '')
+              .trim()
+              .slice(0, 45);
+            const qrUrl = `https://img.vietqr.io/image/MB-0906481485-compact2.png?amount=50000&addInfo=${encodeURIComponent(transferMemo)}&accountName=${encodeURIComponent('TRAN VIET HANH')}`;
+
+            return (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4 overflow-y-auto">
+                <div className="bg-white rounded-3xl border-2 border-amber-300 shadow-2xl max-w-lg w-full overflow-hidden my-8">
+                  <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 p-5 text-white flex items-center justify-between">
+                    <div className="flex items-center space-x-3">
+                      <div className="p-2.5 bg-white/20 rounded-2xl border border-white/30">
+                        <Award className="w-6 h-6 text-yellow-200" />
+                      </div>
+                      <div>
+                        <h3 className="font-extrabold text-base uppercase tracking-wide">
+                          {vipPaymentStep === 'terms' ? 'Bảng Điều Khoản & Quyền Lợi VIP' : 'Thanh Toán QR Code Nâng Cấp VIP'}
+                        </h3>
+                        <p className="text-[11px] text-amber-100">
+                          {vipPaymentStep === 'terms' ? 'Bước 1/2: Xem quyền lợi & điều khoản sử dụng' : 'Bước 2/2: Quét mã chuyển khoản & bấm Chờ duyệt'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowVipTermsModal(false);
+                        setVipPaymentStep('terms');
+                      }}
+                      className="text-white/80 hover:text-white p-1 rounded-full transition"
+                    >
+                      <XCircle className="w-6 h-6" />
+                    </button>
+                  </div>
+
+                  {vipPaymentStep === 'terms' ? (
+                    <div className="p-6 space-y-4 text-xs text-slate-700">
+                      <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-2.5">
+                        <p className="font-extrabold text-amber-950 text-sm flex items-center gap-1.5">
+                          <Sparkles className="w-4 h-4 text-amber-600" />
+                          <span>1. Đặc quyền khi nâng cấp lên Tài Khoản VIP:</span>
+                        </p>
+                        <ul className="space-y-1.5 pl-1 text-slate-700 leading-relaxed">
+                          <li className="flex items-start gap-2">
+                            <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                            <span><b>Xem đáp án chuẩn & lời giải chi tiết</b> ngay sau khi nộp bài (cả đề 4 lựa chọn và đề Cấu trúc mới 3 phần).</span>
+                          </li>
+                          <li className="flex items-start gap-2">
+                            <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                            <span><b>Chuyển đề & thi tiếp tức thì</b> không cần chờ 10 giây quảng cáo nâng cấp giữa các lượt làm bài.</span>
+                          </li>
+                          <li className="flex items-start gap-2">
+                            <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                            <span><b>Mở khóa toàn bộ tính năng luyện chuyên đề chuyên sâu</b> theo từng mức độ nhận thức A, B, C, D.</span>
+                          </li>
+                        </ul>
+                      </div>
+
+                      <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2">
+                        <p className="font-extrabold text-slate-900 text-sm flex items-center gap-1.5">
+                          <ShieldCheck className="w-4 h-4 text-indigo-600" />
+                          <span>2. Điều khoản sử dụng & Phí kích hoạt VIP:</span>
+                        </p>
+                        <ul className="space-y-1.5 list-disc pl-5 text-slate-600 leading-relaxed">
+                          <li>Tài khoản VIP gắn liền với số điện thoại học sinh <b>{currentStudent.phone}</b> ({currentStudent.name}), không chia sẻ cho người khác sử dụng chung.</li>
+                          <li>Phí nâng cấp trọn gói: <b className="text-rose-600">50.000đ / tài khoản</b> (Chuyển khoản qua mã QR của Thầy <b>Trần Viết Hanh</b>).</li>
+                          <li>Sau khi chuyển khoản thành công, em bấm <b>"Chờ duyệt"</b> để Admin xác nhận giao dịch và mở khóa VIP ngay.</li>
+                        </ul>
+                      </div>
+
+                      <div className="flex items-center space-x-2.5 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowVipTermsModal(false);
+                            setVipPaymentStep('terms');
+                          }}
+                          className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition"
+                        >
+                          Đóng
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVipPaymentStep('qr')}
+                          className="flex-[2.2] py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white rounded-xl text-xs font-extrabold shadow-md flex items-center justify-center gap-1.5 transition"
+                        >
+                          <CheckCircle className="w-4 h-4" />
+                          <span>Đồng Ý & Thanh Toán QR Code</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-5 sm:p-6 space-y-4 text-xs text-slate-700">
+                      <div className="bg-gradient-to-b from-indigo-50 to-white border-2 border-indigo-200 rounded-2xl p-4 flex flex-col items-center text-center space-y-3 shadow-inner">
+                        <span className="bg-indigo-600 text-white text-[10px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full">
+                          Mã VietQR Chuyển Khoản Nâng Cấp VIP
+                        </span>
+
+                        <div className="bg-white p-2.5 rounded-2xl border border-slate-200 shadow-md">
+                          <img
+                            src={qrUrl}
+                            alt="QR Code Trần Viết Hanh"
+                            className="w-52 h-52 sm:w-56 sm:h-56 object-contain mx-auto rounded-xl"
+                          />
+                        </div>
+
+                        <div className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-left space-y-1.5">
+                          <div className="flex items-center justify-between border-b border-slate-200/70 pb-1">
+                            <span className="text-slate-500">Ngân hàng:</span>
+                            <span className="font-extrabold text-indigo-900">MB Bank (Ngân hàng Quân Đội)</span>
+                          </div>
+                          <div className="flex items-center justify-between border-b border-slate-200/70 pb-1">
+                            <span className="text-slate-500">Chủ tài khoản:</span>
+                            <span className="font-extrabold text-slate-900">TRAN VIET HANH</span>
+                          </div>
+                          <div className="flex items-center justify-between border-b border-slate-200/70 pb-1">
+                            <span className="text-slate-500">Số tài khoản:</span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono font-extrabold text-indigo-700 text-sm">0906481485</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText('0906481485');
+                                  showToast('Đã sao chép số tài khoản 0906481485!', 'success');
+                                }}
+                                className="px-2 py-0.5 bg-indigo-100 hover:bg-indigo-200 text-indigo-800 rounded text-[10px] font-bold transition"
+                              >
+                                Copy
+                              </button>
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between border-b border-slate-200/70 pb-1">
+                            <span className="text-slate-500">Số tiền nâng VIP:</span>
+                            <span className="font-extrabold text-rose-600 text-sm">50.000 VNĐ</span>
+                          </div>
+                          <div className="flex items-center justify-between pt-0.5">
+                            <span className="text-slate-500 shrink-0 mr-2">Nội dung CK:</span>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-mono font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded truncate">
+                                {transferMemo}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(transferMemo);
+                                  showToast('Đã sao chép nội dung chuyển khoản!', 'success');
+                                }}
+                                className="px-2 py-0.5 bg-emerald-100 hover:bg-emerald-200 text-emerald-800 rounded text-[10px] font-bold shrink-0 transition"
+                              >
+                                Copy
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-[11px] text-amber-950 leading-relaxed">
+                        <b>📌 Lưu ý:</b> Sau khi quét mã và hoàn tất chuyển khoản trên ứng dụng ngân hàng, em hãy bấm nút <b>"Chờ duyệt"</b> bên dưới để hệ thống gửi thông báo kích hoạt VIP cho Thầy <b>Trần Viết Hanh</b>.
+                      </div>
+
+                      <div className="flex items-center space-x-2.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setVipPaymentStep('terms')}
+                          className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition"
+                        >
+                          ← Xem lại điều khoản
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowVipTermsModal(false);
+                            setVipPaymentStep('terms');
+                            handleRequestVip(currentStudent.phone);
+                          }}
+                          className="flex-[2] py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-xl text-xs font-extrabold shadow-md flex items-center justify-center gap-1.5 transition"
+                        >
+                          <Clock className="w-4 h-4" />
+                          <span>Chờ duyệt</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {deleteHistoryItem && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4">
@@ -2391,7 +2786,7 @@
               <form onSubmit={handleLoginSubmit} className="p-6 space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
-                    <Phone className="w-3.5 h-3.5 text-indigo-600" /> Số điện thoại
+                    <Phone className="w-3.5 h-3.5 text-indigo-600" /> Số điện thoại đã đăng ký
                   </label>
                   <input
                     type="tel"
@@ -2417,18 +2812,18 @@
                 </div>
                 <button type="submit" className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-bold shadow-md transition-all flex items-center justify-center gap-2 mt-2">
                   <UserCheck className="w-4 h-4" />
-                  <span>Đăng Nhập Vào Hệ Thống</span>
+                  <span>Đăng Nhập Vào Lớp Học</span>
                 </button>
               </form>
             ) : (
-              <form onSubmit={handleRegisterSubmit} className="p-6 space-y-4">
+              <form onSubmit={handleRegisterSubmit} className="p-6 space-y-3.5">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
-                    <User className="w-3.5 h-3.5 text-indigo-600" /> Họ và Tên Học Sinh
+                    <User className="w-3.5 h-3.5 text-indigo-600" /> Họ và Tên Học Sinh *
                   </label>
                   <input
                     type="text"
-                    placeholder="Ví dụ: Nguyễn Văn A..."
+                    placeholder="VD: Nguyễn Văn An..."
                     value={regName}
                     onChange={(e) => setRegName(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
@@ -2437,7 +2832,7 @@
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
-                    <Phone className="w-3.5 h-3.5 text-indigo-600" /> Số điện thoại
+                    <Phone className="w-3.5 h-3.5 text-indigo-600" /> Số điện thoại *
                   </label>
                   <input
                     type="tel"
@@ -2450,11 +2845,11 @@
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
-                    <KeyRound className="w-3.5 h-3.5 text-indigo-600" /> Mật khẩu tạo mới
+                    <KeyRound className="w-3.5 h-3.5 text-indigo-600" /> Mật khẩu đăng nhập *
                   </label>
                   <input
                     type="password"
-                    placeholder="Nhập mật khẩu..."
+                    placeholder="Tạo mật khẩu..."
                     value={regPassword}
                     onChange={(e) => setRegPassword(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
@@ -2463,7 +2858,7 @@
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Khối Lớp</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Khối Lớp *</label>
                     <select
                       value={regGrade}
                       onChange={(e) => setRegGrade(e.target.value)}
@@ -2475,7 +2870,7 @@
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-indigo-800 mb-1">🔑 Mã Vào Lớp GV</label>
+                    <label className="block text-xs font-bold text-indigo-800 mb-1">🔑 Mã vào lớp GV *</label>
                     <input
                       type="text"
                       placeholder="VD: GV-HANH"
@@ -2486,9 +2881,15 @@
                     />
                   </div>
                 </div>
-                <button type="submit" className="w-full py-3 bg-amber-500 hover:bg-amber-600 text-slate-900 rounded-xl text-sm font-bold shadow-md transition-all flex items-center justify-center gap-2 mt-2">
-                  <PlusCircle className="w-4 h-4" />
-                  <span>Đăng Ký & Gửi Duyệt Vào Lớp</span>
+                {teachersList && teachersList.length > 0 && (
+                  <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-2.5 text-[11px] text-indigo-900">
+                    <span className="font-bold">💡 Gợi ý mã lớp đang mở: </span>
+                    {teachersList.filter(t => t.approved !== false).map(t => `${t.classCode} (${t.name})`).join(', ')}
+                  </div>
+                )}
+                <button type="submit" className="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white rounded-xl text-sm font-bold shadow-md transition-all flex items-center justify-center gap-2 mt-2">
+                  <Sparkles className="w-4 h-4" />
+                  <span>Hoàn Tất Đăng Ký</span>
                 </button>
               </form>
             )}
@@ -2501,22 +2902,23 @@
       const [isRegisterMode, setIsRegisterMode] = useState(false);
       const [phone, setPhone] = useState('');
       const [password, setPassword] = useState('');
-      const [loginClassCode, setLoginClassCode] = useState('');
+      const [showLoginPassword, setShowLoginPassword] = useState(false);
 
       const [tName, setTName] = useState('');
       const [tSchool, setTSchool] = useState('');
       const [tPhone, setTPhone] = useState('');
       const [tPassword, setTPassword] = useState('');
+      const [showRegPassword, setShowRegPassword] = useState(false);
       const [tClassCode, setTClassCode] = useState('');
 
       if (!isOpen) return null;
 
       const handleSubmit = (e) => {
         e.preventDefault();
-        onLogin(phone.trim(), password.trim(), loginClassCode.trim().toUpperCase());
+        onLogin(phone.trim(), password.trim());
       };
 
-      const handleRegisterSubmit = (e) => {
+      const handleRegSubmit = (e) => {
         e.preventDefault();
         if (!tName.trim() || !tSchool.trim() || !tPhone.trim() || !tPassword.trim() || !tClassCode.trim()) return;
         const ok = onRegisterTeacher({
@@ -2532,43 +2934,40 @@
           setTPhone('');
           setTPassword('');
           setTClassCode('');
-          setIsRegisterMode(false);
         }
       };
 
       return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
           <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
-            <div className="bg-gradient-to-r from-amber-500 via-orange-600 to-amber-600 p-6 text-white text-center relative">
+            <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 p-5 text-white text-center relative">
               <button
-                onClick={onClose}
                 type="button"
-                className="absolute top-4 right-4 text-white/80 hover:text-white bg-black/10 hover:bg-black/20 p-1.5 rounded-full transition-all"
+                onClick={onClose}
+                className="absolute top-3.5 right-3.5 text-white/80 hover:text-white bg-black/10 p-1 rounded-full transition"
               >
                 <XCircle className="w-5 h-5" />
               </button>
-              <div className="w-14 h-14 bg-white/10 rounded-2xl border border-white/20 backdrop-blur-md flex items-center justify-center mx-auto mb-3">
-                <Lock className="w-7 h-7 text-yellow-200" />
+              <div className="w-12 h-12 bg-white/20 rounded-2xl backdrop-blur-md flex items-center justify-center mx-auto mb-2 border border-white/30">
+                <ShieldCheck className="w-7 h-7 text-white" />
               </div>
-              <h3 className="text-xl font-bold">{isRegisterMode ? 'Đăng Ký Tài Khoản Giáo Viên' : 'Xác Thực Quyền Giáo Viên'}</h3>
-              <p className="text-xs text-amber-100 mt-1">
-                {isRegisterMode ? 'Đăng ký xong sẽ tự động vào ngay Kho Đề Mẫu Chuẩn để nhân bản đề' : 'Nhập tài khoản Giáo viên để mở khóa giao diện quản lý'}
-              </p>
+              <h3 className="text-lg font-bold">Xác Thực Quyền Giáo Viên</h3>
+              <p className="text-[11px] text-amber-100 mt-0.5">Đăng nhập hoặc Đăng ký Giáo viên đối tác</p>
 
-              <div className="flex bg-amber-950/30 p-1 rounded-xl border border-white/20 mt-4">
+              <div className="flex bg-black/15 p-1 rounded-xl mt-3">
                 <button
                   type="button"
                   onClick={() => setIsRegisterMode(false)}
-                  className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all ${!isRegisterMode ? 'bg-white text-amber-900 shadow-sm' : 'text-amber-100 hover:text-white'}`}
+                  className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition ${!isRegisterMode ? 'bg-white text-amber-900 shadow' : 'text-white/90 hover:text-white'}`}
                 >
-                  Đăng Nhập
+                  Đăng Nhập GV
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsRegisterMode(true)}
-                  className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all ${isRegisterMode ? 'bg-slate-900 text-yellow-300 shadow-sm' : 'text-amber-100 hover:text-white'}`}
+                  className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition ${isRegisterMode ? 'bg-slate-900 text-yellow-300 shadow' : 'text-white/90 hover:text-white'}`}
                 >
-                  Đăng ký Giáo viên
+                  Đăng Ký Giáo Viên
                 </button>
               </div>
             </div>
@@ -2581,7 +2980,7 @@
                   </label>
                   <input
                     type="tel"
-                    placeholder="Nhập số điện thoại..."
+                    placeholder="Nhập SĐT Giáo viên..."
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium"
@@ -2593,59 +2992,102 @@
                   <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
                     <KeyRound className="w-3.5 h-3.5 text-amber-600" /> Mật khẩu xác thực
                   </label>
-                  <input
-                    type="password"
-                    placeholder="Nhập mật khẩu..."
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium"
-                    required
-                  />
+                  <div className="relative">
+                    <input
+                      type={showLoginPassword ? 'text' : 'password'}
+                      placeholder="Nhập mật khẩu..."
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-3.5 pr-10 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLoginPassword(prev => !prev)}
+                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-amber-600 transition"
+                      title={showLoginPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                    >
+                      {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-bold text-indigo-800 mb-1">
-                    🔑 Mã lớp
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="VD: GV-NAM-12A2"
-                    value={loginClassCode}
-                    onChange={(e) => setLoginClassCode(e.target.value.toUpperCase())}
-                    className="w-full bg-indigo-50/60 border border-indigo-200 rounded-xl px-3.5 py-2 text-xs font-mono font-bold uppercase focus:outline-none focus:ring-2 focus:ring-amber-500"
-                  />
-                </div>
-                <div className="flex items-center space-x-3 pt-2">
-                  <button type="button" onClick={onClose} className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all">
+                <div className="flex items-center space-x-2 pt-2">
+                  <button type="button" onClick={onClose} className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition">
                     Hủy bỏ
                   </button>
-                  <button type="submit" className="flex-1 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-md transition-all">
-                    Đăng Nhập Giáo Viên
+                  <button type="submit" className="flex-1 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold shadow-md transition">
+                    Vào Quản Lý
                   </button>
                 </div>
               </form>
             ) : (
-              <form onSubmit={handleRegisterSubmit} className="p-6 space-y-3">
+              <form onSubmit={handleRegSubmit} className="p-5 space-y-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Họ Tên giáo viên *</label>
-                  <input type="text" required placeholder="VD: Thầy Nguyễn Văn A..." value={tName} onChange={(e) => setTName(e.target.value)} className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-medium" />
+                  <input
+                    type="text"
+                    required
+                    placeholder="VD: Thầy Nguyễn Văn Nam..."
+                    value={tName}
+                    onChange={(e) => setTName(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-medium"
+                  />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Trường *</label>
-                  <input type="text" required placeholder="VD: THPT Chuyên..." value={tSchool} onChange={(e) => setTSchool(e.target.value)} className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-medium" />
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Trường công tác *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="VD: THPT Nguyễn Huệ..."
+                    value={tSchool}
+                    onChange={(e) => setTSchool(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-medium"
+                  />
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">Số điện thoại *</label>
-                    <input type="tel" required placeholder="09xxxxxxxx" value={tPhone} onChange={(e) => setTPhone(e.target.value)} className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono font-bold" />
+                    <input
+                      type="tel"
+                      required
+                      placeholder="09xxxxxxxx"
+                      value={tPhone}
+                      onChange={(e) => setTPhone(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono font-bold"
+                    />
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">Pass (Mật khẩu) *</label>
-                    <input type="text" required placeholder="Nhập mật khẩu..." value={tPassword} onChange={(e) => setTPassword(e.target.value)} className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-medium" />
+                    <div className="relative">
+                      <input
+                        type={showRegPassword ? 'text' : 'password'}
+                        required
+                        placeholder="Nhập mật khẩu..."
+                        value={tPassword}
+                        onChange={(e) => setTPassword(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-3 pr-9 py-2 text-xs font-medium"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowRegPassword(prev => !prev)}
+                        className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-slate-400 hover:text-amber-600 transition"
+                        title={showRegPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                      >
+                        {showRegPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-indigo-800 mb-1">🔑 Mã lớp đề xuất *</label>
-                  <input type="text" required placeholder="VD: GV-NAM, 12A1-LAN..." value={tClassCode} onChange={(e) => setTClassCode(e.target.value.toUpperCase())} className="w-full bg-indigo-50/70 border border-indigo-300 rounded-xl px-3 py-2 text-xs font-mono font-bold uppercase" />
+                  <input
+                    type="text"
+                    required
+                    placeholder="VD: GV-NAM, 12A1-LAN..."
+                    value={tClassCode}
+                    onChange={(e) => setTClassCode(e.target.value.toUpperCase())}
+                    className="w-full bg-indigo-50/70 border border-indigo-300 rounded-xl px-3 py-2 text-xs font-mono font-bold uppercase"
+                  />
                 </div>
                 <div className="flex items-center space-x-2 pt-2">
                   <button type="button" onClick={onClose} className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition">
@@ -2665,6 +3107,9 @@
 
     function TeacherView({
       currentTeacher,
+      onSwitchTeacherClass,
+      onCreateNewClassForCurrentTeacher,
+      onTransferQuizToClass,
       teachersList,
       onRegisterTeacher,
       onApproveTeacher,
@@ -2708,6 +3153,16 @@
       const [quizScope, setQuizScope] = useState('sample');
       const [showAdminRegTeacherModal, setShowAdminRegTeacherModal] = useState(false);
       const [showTeacherProfileModal, setShowTeacherProfileModal] = useState(false);
+      const [showAddNewClassModal, setShowAddNewClassModal] = useState(false);
+      const [newClassCodeInput, setNewClassCodeInput] = useState('');
+      const [transferQuizModal, setTransferQuizModal] = useState(null);
+      const [transferTargetClass, setTransferTargetClass] = useState('');
+      const [transferMode, setTransferMode] = useState('copy');
+
+      const myOwnedClassAccounts = useMemo(() => {
+        const myPhone = String(currentTeacher?.phone || '').trim();
+        return (teachersList || []).filter(t => String(t.phone || '').trim() === myPhone && t.approved !== false);
+      }, [teachersList, currentTeacher]);
 
       const [editTName, setEditTName] = useState(currentTeacher?.name || '');
       const [editTSchool, setEditTSchool] = useState(currentTeacher?.school || '');
@@ -2732,14 +3187,21 @@
       const [tClassCode, setTClassCode] = useState('');
 
       const myQuizzes = useMemo(() => {
-        if (isMainAdmin) return quizzes;
-        return quizzes.filter(q => q.classCode === currentTeacher.classCode || q.ownerPhone === currentTeacher.phone);
+        if (isMainAdmin) {
+          return quizzes.filter(q => {
+            const qCode = String(q.classCode || 'GV-HANH').trim().toUpperCase();
+            return qCode === 'GV-HANH' || q.ownerPhone === '0906481485';
+          });
+        }
+        const activeCode = String(currentTeacher.classCode || '').trim().toUpperCase();
+        return quizzes.filter(q => String(q.classCode || '').trim().toUpperCase() === activeCode);
       }, [quizzes, currentTeacher, isMainAdmin]);
 
       const sampleQuizzes = useMemo(() => {
+        const activeCode = String(currentTeacher.classCode || '').trim().toUpperCase();
         return quizzes.filter(q => {
-          const isOwnedByCurrentPartner = !isMainAdmin && (q.classCode === currentTeacher.classCode || q.ownerPhone === currentTeacher.phone);
-          if (isOwnedByCurrentPartner) return false;
+          const isOwnedByCurrentClass = !isMainAdmin && String(q.classCode || '').trim().toUpperCase() === activeCode;
+          if (isOwnedByCurrentClass) return false;
           return Boolean(
             q.isSample ||
             !q.classCode ||
@@ -2750,9 +3212,9 @@
       }, [quizzes, currentTeacher, isMainAdmin]);
 
       const displayedQuizzes = useMemo(() => {
-        const base = isMainAdmin ? quizzes : (quizScope === 'sample' ? sampleQuizzes : myQuizzes);
+        const base = isMainAdmin ? myQuizzes : (quizScope === 'sample' ? sampleQuizzes : myQuizzes);
         return base.filter(q => (selectedGradeFilter === 'all' ? true : q.grade === selectedGradeFilter));
-      }, [quizzes, myQuizzes, sampleQuizzes, quizScope, selectedGradeFilter, isMainAdmin]);
+      }, [myQuizzes, sampleQuizzes, quizScope, selectedGradeFilter, isMainAdmin]);
 
       const classStudents = useMemo(() => {
         if (isMainAdmin) return registeredStudents || [];
@@ -2887,18 +3349,47 @@
                   <span className="bg-amber-100 text-amber-800 text-[10px] font-extrabold px-2 py-0.5 rounded-md flex items-center gap-1">
                     <ShieldCheck className="w-3 h-3" /> {currentTeacher.name}
                   </span>
-                  <span className="bg-indigo-100 text-indigo-800 text-[10px] font-mono font-extrabold px-2 py-0.5 rounded-md">
-                    Mã lớp: {currentTeacher.classCode}
-                  </span>
+                  {myOwnedClassAccounts.length > 1 ? (
+                    <div className="inline-flex items-center bg-indigo-100 border border-indigo-300 rounded-md px-2 py-0.5 text-[10px] font-mono font-extrabold text-indigo-900">
+                      <span>Lớp:</span>
+                      <select
+                        value={currentTeacher.classCode}
+                        onChange={(e) => {
+                          const selectedAcc = myOwnedClassAccounts.find(acc => acc.classCode === e.target.value);
+                          if (selectedAcc && onSwitchTeacherClass) onSwitchTeacherClass(selectedAcc);
+                        }}
+                        className="bg-transparent font-mono font-extrabold text-indigo-900 outline-none cursor-pointer ml-1"
+                        title="Chọn lớp khác của bạn để quản lý"
+                      >
+                        {myOwnedClassAccounts.map(acc => (
+                          <option key={acc.classCode} value={acc.classCode}>{acc.classCode}</option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <span className="bg-indigo-100 text-indigo-800 text-[10px] font-mono font-extrabold px-2 py-0.5 rounded-md">
+                      Mã lớp: {currentTeacher.classCode}
+                    </span>
+                  )}
                   {!isMainAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => setShowTeacherProfileModal(true)}
-                      className="bg-slate-100 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 transition"
-                      title="Sửa Họ tên, SĐT, Mật khẩu và Mã lớp"
-                    >
-                      <Edit3 className="w-3 h-3" /> Sửa thông tin
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => { setNewClassCodeInput(''); setShowAddNewClassModal(true); }}
+                        className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 transition"
+                        title="Tạo thêm mã lớp mới cho SĐT của bạn"
+                      >
+                        <PlusCircle className="w-3 h-3" /> Thêm lớp mới
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowTeacherProfileModal(true)}
+                        className="bg-slate-100 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 transition"
+                        title="Sửa Họ tên, SĐT, Mật khẩu và Mã lớp"
+                      >
+                        <Edit3 className="w-3 h-3" /> Sửa thông tin
+                      </button>
+                    </>
                   )}
                 </div>
                 <p className="text-xs text-slate-500">Soạn đề trắc nghiệm Toán & Quản lý danh sách Học sinh theo Mã Lớp</p>
@@ -3097,6 +3588,22 @@
                             </button>
                           ) : (
                             <div className="flex items-center space-x-2">
+                              {!isMainAdmin && myOwnedClassAccounts.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const otherClasses = myOwnedClassAccounts.filter(c => c.classCode !== currentTeacher.classCode);
+                                    setTransferQuizModal(quiz);
+                                    setTransferTargetClass(otherClasses[0]?.classCode || '');
+                                    setTransferMode('copy');
+                                  }}
+                                  title="Sao chép hoặc di chuyển đề sang lớp khác của bạn"
+                                  className="p-2 text-amber-700 hover:bg-amber-50 rounded-lg transition-all flex items-center gap-1 text-xs font-semibold"
+                                >
+                                  <Shuffle className="w-4 h-4" />
+                                  <span className="hidden sm:inline">Chuyển sang lớp</span>
+                                </button>
+                              )}
                               <button
                                 onClick={() => triggerProtectedAction('edit', quiz)}
                                 className="p-2 text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all flex items-center gap-1 text-xs font-semibold"
@@ -3582,7 +4089,7 @@
                                 <RefreshCw className="w-3.5 h-3.5" />
                                 <span>Phục hồi</span>
                               </button>
-                              <button disabled
+                              <button
                                 type="button"
                                 onClick={() => onPermanentDeleteArchivedTeacher && onPermanentDeleteArchivedTeacher(item)}
                                 className="px-2.5 py-1.5 bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-700 rounded-lg text-xs font-semibold transition"
@@ -3821,6 +4328,141 @@
               </div>
             </div>
           )}
+
+          {showAddNewClassModal && !isMainAdmin && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+              <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-sm w-full overflow-hidden">
+                <div className="bg-gradient-to-r from-emerald-600 to-teal-700 p-5 text-white flex items-center justify-between">
+                  <div className="flex items-center space-x-2">
+                    <PlusCircle className="w-5 h-5 text-yellow-300" />
+                    <h3 className="font-bold text-base">Mở Thêm Lớp Mới</h3>
+                  </div>
+                  <button onClick={() => setShowAddNewClassModal(false)} className="text-white/80 hover:text-white">
+                    <XCircle className="w-6 h-6" />
+                  </button>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const ok = onCreateNewClassForCurrentTeacher && onCreateNewClassForCurrentTeacher(newClassCodeInput);
+                    if (ok) {
+                      setNewClassCodeInput('');
+                      setShowAddNewClassModal(false);
+                    }
+                  }}
+                  className="p-6 space-y-4 text-xs"
+                >
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1">
+                    <p className="text-slate-600">Giáo viên: <b className="text-slate-900">{currentTeacher.name}</b></p>
+                    <p className="text-slate-600">SĐT quản lý chung: <b className="font-mono text-indigo-700">{currentTeacher.phone}</b></p>
+                    <p className="text-slate-600">Các lớp hiện có: <b className="font-mono">{myOwnedClassAccounts.map(c => c.classCode).join(', ')}</b></p>
+                  </div>
+                  <div>
+                    <label className="block font-bold text-indigo-900 mb-1">🔑 Nhập Mã Lớp Mới (Duy nhất) *</label>
+                    <input
+                      type="text"
+                      required
+                      autoFocus
+                      placeholder="VD: GV-NAM-12A2"
+                      value={newClassCodeInput}
+                      onChange={(e) => setNewClassCodeInput(e.target.value.toUpperCase())}
+                      className="w-full bg-indigo-50/70 border border-indigo-300 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold uppercase"
+                    />
+                  </div>
+                  <div className="flex items-center space-x-2 pt-1">
+                    <button type="button" onClick={() => setShowAddNewClassModal(false)} className="flex-1 py-2.5 bg-slate-100 text-slate-700 rounded-xl font-bold">
+                      Hủy bỏ
+                    </button>
+                    <button type="submit" className="flex-[2] py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-md">
+                      Tạo Lớp Mới
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {transferQuizModal && !isMainAdmin && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+              <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
+                <div className="bg-gradient-to-r from-amber-500 to-orange-600 p-5 text-white flex items-center justify-between">
+                  <div className="flex items-center space-x-2">
+                    <Shuffle className="w-5 h-5 text-yellow-100" />
+                    <h3 className="font-bold text-base">Chuyển Đề Sang Lớp Khác</h3>
+                  </div>
+                  <button onClick={() => setTransferQuizModal(null)} className="text-white/80 hover:text-white">
+                    <XCircle className="w-6 h-6" />
+                  </button>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (onTransferQuizToClass && transferTargetClass) {
+                      onTransferQuizToClass(transferQuizModal, transferTargetClass, transferMode);
+                    }
+                    setTransferQuizModal(null);
+                  }}
+                  className="p-6 space-y-4 text-xs"
+                >
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1">
+                    <p className="font-bold text-slate-900">{transferQuizModal.title}</p>
+                    <p className="text-slate-500">Lớp hiện tại: <b className="font-mono text-indigo-700">{currentTeacher.classCode}</b></p>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Chọn Mã lớp đích (cùng SĐT):</label>
+                    <select
+                      value={transferTargetClass}
+                      onChange={(e) => setTransferTargetClass(e.target.value)}
+                      className="w-full bg-indigo-50/70 border border-indigo-300 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold"
+                    >
+                      {myOwnedClassAccounts
+                        .filter(c => c.classCode !== currentTeacher.classCode)
+                        .map(c => (
+                          <option key={c.classCode} value={c.classCode}>{c.classCode} ({c.name})</option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="flex items-center gap-2 p-2.5 border rounded-xl cursor-pointer bg-slate-50">
+                      <input
+                        type="radio"
+                        name="transfer_mode"
+                        checked={transferMode === 'copy'}
+                        onChange={() => setTransferMode('copy')}
+                      />
+                      <div>
+                        <p className="font-bold text-slate-900">Sao chép sang lớp kia</p>
+                        <p className="text-[11px] text-slate-500">Giữ nguyên đề ở lớp {currentTeacher.classCode} và tạo thêm bản sao ở lớp đích</p>
+                      </div>
+                    </label>
+                    <label className="flex items-center gap-2 p-2.5 border rounded-xl cursor-pointer bg-slate-50">
+                      <input
+                        type="radio"
+                        name="transfer_mode"
+                        checked={transferMode === 'move'}
+                        onChange={() => setTransferMode('move')}
+                      />
+                      <div>
+                        <p className="font-bold text-slate-900">Di chuyển hẳn sang lớp kia</p>
+                        <p className="text-[11px] text-slate-500">Chuyển đề từ lớp {currentTeacher.classCode} sang lớp đích</p>
+                      </div>
+                    </label>
+                  </div>
+
+                  <div className="flex items-center space-x-2 pt-1">
+                    <button type="button" onClick={() => setTransferQuizModal(null)} className="flex-1 py-2.5 bg-slate-100 text-slate-700 rounded-xl font-bold">
+                      Hủy bỏ
+                    </button>
+                    <button type="submit" className="flex-[2] py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold shadow-md">
+                      Xác Nhận Chuyển Đề
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
         </div>
       );
     }
@@ -3850,22 +4492,17 @@
       handleFinishQuiz,
       showToast
     }) {
-      const [showUpgradeModal, setShowUpgradeModal] = useState(false);
-      const [showQrModal, setShowQrModal] = useState(false);
+      const [activeSubTab, setActiveSubTab] = useState('exams');
       const [showProfileModal, setShowProfileModal] = useState(false);
-      const [showHistoryModal, setShowHistoryModal] = useState(false);
-      const [searchQuizQuery, setSearchQuizQuery] = useState('');
-
-      const [practiceModalQuiz, setPracticeModalQuiz] = useState(null);
-      const [practiceQuestionCount, setPracticeQuestionCount] = useState(10);
-      const [practiceDifficulty, setPracticeDifficulty] = useState('ALL');
-      const [highlightedQuizId, setHighlightedQuizId] = useState(null);
-      const [pausedQuizSession, setPausedQuizSession] = useState(null);
-
       const [editName, setEditName] = useState(currentStudent?.name || '');
       const [editGrade, setEditGrade] = useState(currentStudent?.grade || '12');
       const [editPassword, setEditPassword] = useState(currentStudent?.password || '');
       const [editClassCode, setEditClassCode] = useState(currentStudent?.classCode || 'GV-HANH');
+
+      const [practiceModalQuiz, setPracticeModalQuiz] = useState(null);
+      const [practiceLevel, setPracticeLevel] = useState('ALL');
+      const [practiceCount, setPracticeCount] = useState(10);
+      const [searchQuizQuery, setSearchQuizQuery] = useState('');
 
       useEffect(() => {
         if (currentStudent) {
@@ -3876,623 +4513,685 @@
         }
       }, [currentStudent]);
 
-      const studentClassCode = currentStudent?.classCode || 'GV-HANH';
-      const isClassApproved = currentStudent?.classApproved !== false;
-      const myTeacher = useMemo(() => (teachersList || []).find(t => t.classCode === studentClassCode), [teachersList, studentClassCode]);
+      const classTeacher = useMemo(() => {
+        const sCode = String(currentStudent?.classCode || 'GV-HANH').trim().toUpperCase();
+        return (teachersList || []).find(t => String(t.classCode || '').trim().toUpperCase() === sCode);
+      }, [teachersList, currentStudent]);
 
-      const classQuizzes = useMemo(() => {
-        return quizzes.filter(q => (q.classCode || 'GV-HANH') === studentClassCode);
-      }, [quizzes, studentClassCode]);
-
-      const gradeQuizzes = useMemo(() => {
-        return classQuizzes.filter(q => {
-          if (q.grade !== studentGrade) return false;
-          if (!searchQuizQuery.trim()) return true;
-          const query = searchQuizQuery.toLowerCase().trim();
-          return (q.title && q.title.toLowerCase().includes(query)) || (q.description && q.description.toLowerCase().includes(query));
+      const availableQuizzesByGrade = useMemo(() => {
+        const sCode = String(currentStudent?.classCode || 'GV-HANH').trim().toUpperCase();
+        const isApproved = currentStudent?.classApproved !== false;
+        const isPartnerClass = sCode !== 'GV-HANH';
+        const map = { '10': [], '11': [], '12': [] };
+        (quizzes || []).forEach(q => {
+          const g = String(q.grade || '12');
+          if (!map[g]) return;
+          const qCode = String(q.classCode || 'GV-HANH').trim().toUpperCase();
+          if (isPartnerClass && isApproved) {
+            if (qCode === sCode) map[g].push(q);
+          } else {
+            if (qCode === 'GV-HANH' || q.isSample) map[g].push(q);
+          }
         });
-      }, [classQuizzes, studentGrade, searchQuizQuery]);
+        return map;
+      }, [quizzes, currentStudent]);
 
-      const studentHistory = useMemo(() => {
-        if (!currentStudent) return [];
-        return (submissionHistory || [])
-          .filter(sub => sub.studentPhone === currentStudent.phone || sub.studentName === currentStudent.name)
-          .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      const availableQuizzes = useMemo(() => {
+        const base = availableQuizzesByGrade[studentGrade] || [];
+        if (!searchQuizQuery.trim()) return base;
+        const qLower = searchQuizQuery.trim().toLowerCase();
+        return base.filter(q =>
+          String(q.title || '').toLowerCase().includes(qLower) ||
+          String(q.description || '').toLowerCase().includes(qLower)
+        );
+      }, [availableQuizzesByGrade, studentGrade, searchQuizQuery]);
+
+      const myHistory = useMemo(() => {
+        return (submissionHistory || []).filter(h => h.studentPhone === currentStudent?.phone);
       }, [submissionHistory, currentStudent]);
 
-      const totalTests = studentHistory.length;
-      const avgScore = studentHistory.length > 0
-        ? (studentHistory.reduce((acc, item) => acc + (parseFloat(item.score) || 0), 0) / studentHistory.length).toFixed(1)
-        : '0.0';
-      const maxScore = studentHistory.length > 0
-        ? Math.max(...studentHistory.map(item => parseFloat(item.score) || 0)).toFixed(1)
-        : '0.0';
+      const averageScore = useMemo(() => {
+        if (myHistory.length === 0) return '0.0';
+        const sum = myHistory.reduce((acc, item) => acc + (parseFloat(item.score) || 0), 0);
+        return (sum / myHistory.length).toFixed(1);
+      }, [myHistory]);
 
-      const handleProfileSubmit = (e) => {
-        e.preventDefault();
-        if (!editName.trim() || !editPassword.trim()) return;
-        onUpdateProfile(editName.trim(), editGrade, editPassword.trim(), editClassCode.trim().toUpperCase());
-        setShowProfileModal(false);
-      };
-
-      const handleOpenPracticeModal = (baseQuiz, isFromActiveQuiz = false) => {
-        if (!baseQuiz) return;
-        if (isFromActiveQuiz && activeQuiz) {
-          setPausedQuizSession({
-            quiz: activeQuiz,
-            userAnswers: { ...userAnswers },
-            flaggedQuestions: { ...flaggedQuestions },
-            timeLeft,
-            quizSubmitted,
-            scoreResult
+      const getFilteredQuestionsByLevel = (quizObj, levelFilter) => {
+        const allQs = (quizObj?.originalSourceQuiz || quizObj)?.questions || [];
+        if (!levelFilter || levelFilter === 'ALL') return allQs;
+        if (levelFilter === 'AB') {
+          return allQs.filter(q => {
+            const lvl = normalizeLevel(q.level);
+            return lvl === 'A' || lvl === 'B';
           });
-          exitQuiz();
-        } else {
-          setPausedQuizSession(null);
         }
-        setPracticeModalQuiz(baseQuiz);
-        setPracticeQuestionCount(Math.min(10, baseQuiz.questions?.length || 10));
-        setPracticeDifficulty('ALL');
+        return allQs.filter(q => normalizeLevel(q.level) === levelFilter);
       };
 
-      const handleCancelPracticeModal = () => {
-        setPracticeModalQuiz(null);
-        if (pausedQuizSession) {
-          startQuiz(pausedQuizSession.quiz, false);
-          setUserAnswers(pausedQuizSession.userAnswers);
-          setFlaggedQuestions(pausedQuizSession.flaggedQuestions);
-          setPausedQuizSession(null);
+      const launchCustomPractice = (baseQuiz, count, levelFilter = 'ALL') => {
+        const src = baseQuiz.originalSourceQuiz || baseQuiz;
+        const matchedByLevel = getFilteredQuestionsByLevel(src, levelFilter);
+        if (matchedByLevel.length === 0) {
+          if (showToast) showToast('Không có câu hỏi nào thuộc mức độ đã chọn trong chuyên đề này!', 'info');
+          return;
         }
-      };
-
-      const handleStartCustomPractice = () => {
-        if (!practiceModalQuiz || !practiceModalQuiz.questions || practiceModalQuiz.questions.length === 0) return;
-        setPausedQuizSession(null);
-        let pool = [...practiceModalQuiz.questions];
-        const isBasic = (lvl) => ['A', 'B', 'NB', 'TH'].includes((lvl || 'A').toUpperCase());
-        const isAdvanced = (lvl) => ['C', 'D', 'VD', 'VDC'].includes((lvl || '').toUpperCase());
-        const matchesSpecificLevel = (lvl, target) => {
-          const l = (lvl || 'A').toUpperCase();
-          const t = target.toUpperCase();
-          if (t === 'NB') return l === 'A' || l === 'NB';
-          if (t === 'TH') return l === 'B' || l === 'TH';
-          if (t === 'VD') return l === 'C' || l === 'VD';
-          if (t === 'VDC') return l === 'D' || l === 'VDC';
-          return l === t;
-        };
-
-        if (practiceDifficulty === 'BASIC') {
-          const filtered = pool.filter(q => isBasic(q.level));
-          if (filtered.length > 0) pool = filtered;
-        } else if (practiceDifficulty === 'ADVANCED') {
-          const filtered = pool.filter(q => isAdvanced(q.level));
-          if (filtered.length > 0) pool = filtered;
-        } else if (['NB', 'TH', 'VD', 'VDC', 'A', 'B', 'C', 'D'].includes(practiceDifficulty)) {
-          const filtered = pool.filter(q => matchesSpecificLevel(q.level, practiceDifficulty));
-          if (filtered.length > 0) pool = filtered;
-        }
-
-        pool = shuffleArray(pool);
-        const targetCount = Math.min(Math.max(3, practiceQuestionCount), pool.length);
-        const selectedQuestions = pool.slice(0, targetCount).map(q => {
-          const originalCorrectIdx = q.correct ?? 0;
-          const correctText = q.options && q.options[originalCorrectIdx] !== undefined ? q.options[originalCorrectIdx] : (q.options ? q.options[0] : '');
-          const shuffledOptions = shuffleArray(q.options || []);
-          const newCorrectIdx = shuffledOptions.indexOf(correctText);
-          return { ...q, options: shuffledOptions, correct: newCorrectIdx >= 0 ? newCorrectIdx : 0 };
+        const pool = shuffleArray(matchedByLevel);
+        const picked = pool.slice(0, Math.min(count, pool.length)).map(q => {
+          const correctText = q.options?.[q.correct ?? 0];
+          const newOpts = shuffleArray(q.options || []);
+          const newCorrectIdx = Math.max(0, newOpts.indexOf(correctText));
+          return { ...q, options: newOpts, correct: newCorrectIdx };
         });
 
-        const customQuiz = {
-          ...practiceModalQuiz,
-          id: 'practice-' + Date.now(),
-          title: `[LUYỆN TẬP] ${practiceModalQuiz.title}`,
-          duration: Math.max(5, Math.round(targetCount * 1.8)),
-          questions: selectedQuestions,
-          examCode: Math.floor(100 + Math.random() * 900).toString(),
-          isCTM2025: false,
-          isCustomPractice: true,
-          originalSourceQuiz: practiceModalQuiz
+        const levelNameMap = {
+          ALL: 'Tất cả mức độ',
+          AB: 'Mức A + B (Cơ bản)',
+          A: 'Mức độ A (Nhận biết)',
+          B: 'Mức độ B (Thông hiểu)',
+          C: 'Mức độ C (Vận dụng)',
+          D: 'Mức độ D (Vận dụng cao)'
         };
-        setPracticeModalQuiz(null);
-        startQuiz(customQuiz, false);
-      };
 
-      const renderPracticeModal = () => {
-        if (!practiceModalQuiz) return null;
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-            <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-lg w-full overflow-hidden p-6 space-y-5">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                <div className="flex items-center space-x-2.5">
-                  <div className="p-2.5 bg-amber-100 text-amber-700 rounded-2xl"><Award className="w-6 h-6" /></div>
-                  <div>
-                    <h3 className="font-bold text-slate-900 text-base">Thiết Lập Luyện Chuyên Đề</h3>
-                    <p className="text-xs text-slate-500">Tự chọn số câu & mức độ nhận thức</p>
-                  </div>
-                </div>
-                <button type="button" onClick={handleCancelPracticeModal} className="text-slate-400 hover:text-slate-700 p-1">
-                  <XCircle className="w-6 h-6" />
-                </button>
-              </div>
-              <div className="space-y-4 text-xs">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {[
-                    { id: 'ALL', label: 'Tất cả mức độ (Trộn đều)', desc: 'Phản ánh chuẩn cấu trúc' },
-                    { id: 'BASIC', label: '🟢+🔵 Cơ bản (NB + TH)', desc: 'Ôn chắc điểm 5 – 7' },
-                    { id: 'ADVANCED', label: '🟡+🔴 Nâng cao (VD + VDC)', desc: 'Luyện tư duy điểm 8+ và 9+' },
-                    { id: 'NB', label: '🟢 Chỉ Nhận biết (NB)', desc: 'Lý thuyết & công thức cơ bản' }
-                  ].map(item => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setPracticeDifficulty(item.id)}
-                      className={`p-2.5 rounded-xl border-2 text-left transition ${practiceDifficulty === item.id ? 'bg-indigo-50 border-indigo-600 font-bold' : 'bg-slate-50 border-slate-200 hover:bg-white'}`}
-                    >
-                      <span className="block font-bold text-xs">{item.label}</span>
-                      <span className="text-[10px] text-slate-500 block">{item.desc}</span>
-                    </button>
-                  ))}
-                </div>
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <label className="font-bold text-slate-700">Số Lượng Câu Muốn Làm:</label>
-                    <span className="text-indigo-600 font-extrabold text-sm">{practiceQuestionCount} câu</span>
-                  </div>
-                  <div className="flex items-center gap-2 flex-wrap mb-2">
-                    {[5, 10, 15, 20].map(cnt => (
-                      <button
-                        key={cnt}
-                        type="button"
-                        onClick={() => setPracticeQuestionCount(cnt)}
-                        className={`px-3 py-1.5 rounded-xl font-bold border ${practiceQuestionCount === cnt ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-100 text-slate-700 border-slate-200'}`}
-                      >
-                        {cnt} câu
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center space-x-3 pt-3 border-t border-slate-100">
-                <button type="button" onClick={handleCancelPracticeModal} className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold">
-                  Hủy bỏ
-                </button>
-                <button type="button" onClick={handleStartCustomPractice} className="flex-[2] py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 text-white rounded-xl text-xs font-bold shadow-md">
-                  🎯 Bắt Đầu Luyện Ngay
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      };
-
-      const handleExitToSourceQuiz = () => {
-        const sourceQuiz = activeQuiz?.originalSourceQuiz || activeQuiz;
-        exitQuiz();
-        if (sourceQuiz) {
-          if (sourceQuiz.grade && sourceQuiz.grade !== studentGrade) setStudentGrade(sourceQuiz.grade);
-          setSearchQuizQuery('');
-          setHighlightedQuizId(sourceQuiz.id);
-          setTimeout(() => {
-            const el = document.getElementById(`quiz-card-${sourceQuiz.id}`);
-            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }, 120);
-          setTimeout(() => setHighlightedQuizId(null), 3500);
-        }
+        const practiceQuiz = {
+          ...src,
+          id: 'practice-' + Date.now(),
+          title: `[Luyện Chuyên Đề • ${levelNameMap[levelFilter] || levelFilter}] ${src.title}`,
+          duration: Math.max(10, Math.ceil(picked.length * 1.5)),
+          questions: picked,
+          isCustomPractice: true,
+          practiceLevel: levelFilter,
+          originalSourceQuiz: src
+        };
+        startQuiz(practiceQuiz, false);
       };
 
       if (activeQuiz) {
         if (activeQuiz.isCTM2025) {
           return (
-            <>
-              <ActiveCTMQuizTaking
-                quiz={activeQuiz}
-                currentStudent={currentStudent}
-                userAnswers={userAnswers}
-                setUserAnswers={setUserAnswers}
-                timeLeft={timeLeft}
-                quizSubmitted={quizSubmitted}
-                scoreResult={scoreResult}
-                handleFinishQuiz={handleFinishQuiz}
-                startQuiz={startQuiz}
-                triggerVipNextAction={triggerVipNextAction}
-                exitQuiz={handleExitToSourceQuiz}
-                showToast={showToast}
-              />
-              {renderPracticeModal()}
-            </>
-          );
-        }
-        return (
-          <>
-            <ActiveQuizTaking
+            <ActiveCTMQuizTaking
               quiz={activeQuiz}
               currentStudent={currentStudent}
               userAnswers={userAnswers}
               setUserAnswers={setUserAnswers}
-              flaggedQuestions={flaggedQuestions}
-              setFlaggedQuestions={setFlaggedQuestions}
               timeLeft={timeLeft}
               quizSubmitted={quizSubmitted}
               scoreResult={scoreResult}
               handleFinishQuiz={handleFinishQuiz}
               startQuiz={startQuiz}
               triggerVipNextAction={triggerVipNextAction}
-              exitQuiz={handleExitToSourceQuiz}
-              onContinuePractice={() => {
-                const runPractice = () => handleOpenPracticeModal(activeQuiz.originalSourceQuiz || activeQuiz, true);
-                if (quizSubmitted && triggerVipNextAction) triggerVipNextAction(runPractice);
-                else runPractice();
-              }}
-              showToast={showToast}
+              exitQuiz={exitQuiz}
             />
-            {renderPracticeModal()}
-          </>
+          );
+        }
+        return (
+          <ActiveQuizTaking
+            quiz={activeQuiz}
+            currentStudent={currentStudent}
+            userAnswers={userAnswers}
+            setUserAnswers={setUserAnswers}
+            flaggedQuestions={flaggedQuestions}
+            setFlaggedQuestions={setFlaggedQuestions}
+            timeLeft={timeLeft}
+            quizSubmitted={quizSubmitted}
+            scoreResult={scoreResult}
+            handleFinishQuiz={handleFinishQuiz}
+            startQuiz={startQuiz}
+            triggerVipNextAction={triggerVipNextAction}
+            exitQuiz={exitQuiz}
+            onContinuePractice={() => {
+              const src = activeQuiz.originalSourceQuiz || activeQuiz;
+              const prevLevel = activeQuiz.practiceLevel || 'ALL';
+              const prevCount = Math.min(10, src.questions?.length || 10);
+              exitQuiz();
+              setPracticeLevel(prevLevel);
+              setPracticeCount(prevCount);
+              setPracticeModalQuiz(src);
+            }}
+          />
         );
       }
 
+      const gradeFolders = [
+        {
+          grade: '10',
+          title: 'Thư Mục Khối 10',
+          subtitle: 'Đại số 10 & Hình học 10',
+          iconColor: 'text-emerald-600 bg-emerald-50 border border-emerald-200/70',
+          idleBg: 'bg-emerald-50/40 hover:bg-white border-emerald-200/70'
+        },
+        {
+          grade: '11',
+          title: 'Thư Mục Khối 11',
+          subtitle: 'Lượng giác, Đạo hàm & Không gian',
+          iconColor: 'text-blue-600 bg-blue-50 border border-blue-200/70',
+          idleBg: 'bg-sky-50/60 hover:bg-white border-sky-200/70'
+        },
+        {
+          grade: '12',
+          title: 'Thư Mục Khối 12',
+          subtitle: 'Giải tích 12 & Thi TN THPT',
+          iconColor: 'text-purple-600 bg-purple-50 border border-purple-200/70',
+          idleBg: 'bg-fuchsia-50/40 hover:bg-white border-fuchsia-200/70'
+        }
+      ];
+
       return (
         <div className="space-y-6">
-          <div className="bg-gradient-to-r from-indigo-900 via-indigo-950 to-slate-900 text-white rounded-3xl p-6 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4 border border-indigo-800">
-            <div>
-              <div className="flex items-center space-x-2 flex-wrap gap-y-1">
-                <span className="text-xs bg-emerald-400 text-slate-950 px-2.5 py-1 rounded-full font-extrabold uppercase tracking-wide flex items-center gap-1">
-                  <CheckCircle className="w-3 h-3" /> Đã Đăng Nhập
+          {/* Banner Chào Mừng Nền Xanh Đen Y Hệt Giao Diện Gốc */}
+          <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-3xl p-6 sm:p-7 text-white shadow-xl border border-indigo-900/60 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1 bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
+                  <CheckCircle className="w-3 h-3" /> ĐÃ ĐĂNG NHẬP
                 </span>
-                <span className="text-xs text-indigo-200">
-                  SĐT: <strong className="text-yellow-300 font-mono">{currentStudent?.phone}</strong>
+                <span className="text-xs text-slate-300 font-mono">
+                  SĐT: <b className="text-white">{currentStudent?.phone}</b>
                 </span>
-                <span className="text-xs bg-indigo-800 text-yellow-300 font-mono font-bold px-2.5 py-0.5 rounded-full border border-indigo-600">
-                  Lớp: {studentClassCode} {myTeacher ? `(${myTeacher.name})` : ''}
+                <span className="bg-indigo-800/80 text-indigo-100 border border-indigo-500/40 text-[11px] font-semibold px-2.5 py-0.5 rounded-full">
+                  {(!currentStudent?.classCode || currentStudent.classCode === 'GV-HANH')
+                    ? 'Lớp Học Chung (Hệ Thống)'
+                    : `Mã lớp: ${currentStudent.classCode}${classTeacher ? ` • GV: ${classTeacher.name}` : ''}`}
                 </span>
                 {currentStudent?.isPremium ? (
-                  <span className="text-[10px] bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-extrabold px-2.5 py-0.5 rounded-full uppercase">VIP</span>
+                  <span className="bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full shadow-sm">
+                    VIP
+                  </span>
                 ) : currentStudent?.pendingVip ? (
-                  <span className="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-400/50 font-extrabold px-2.5 py-0.5 rounded-full uppercase animate-pulse flex items-center gap-1">
-                    <Clock className="w-3 h-3" /> Chờ Admin duyệt VIP
+                  <span className="bg-amber-500/30 text-amber-200 border border-amber-400/40 text-[10px] font-bold px-2.5 py-0.5 rounded-full">
+                    Chờ duyệt VIP
                   </span>
                 ) : (
-                  <span className="text-[10px] bg-slate-700 text-slate-200 font-bold px-2.5 py-0.5 rounded-full uppercase">Thường</span>
+                  <button
+                    type="button"
+                    onClick={() => onRequestVip(currentStudent.phone)}
+                    className="bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full transition"
+                  >
+                    Nâng cấp VIP
+                  </button>
                 )}
               </div>
-              <div className="flex items-center gap-2 mt-2">
-                <h2 className="text-2xl font-bold">Xin chào, {currentStudent?.name}!</h2>
-                <button onClick={() => setShowProfileModal(true)} className="p-1.5 bg-white/10 hover:bg-white/20 rounded-xl text-yellow-300" title="Sửa thông tin">
+
+              <div className="flex items-center gap-2">
+                <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+                  Xin chào, {currentStudent?.name}!
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setShowProfileModal(true)}
+                  className="text-slate-400 hover:text-yellow-300 p-1 rounded-lg transition"
+                  title="Chỉnh sửa thông tin"
+                >
                   <Edit3 className="w-4 h-4" />
                 </button>
               </div>
-              <p className="text-indigo-200 text-sm mt-1">
-                Bạn đang truy cập bài tập của <strong>Khối Lớp {studentGrade}</strong> thuộc mã lớp <strong>{studentClassCode}</strong>.
+
+              <p className="text-xs sm:text-sm text-indigo-200/90">
+                Bạn đang truy cập bài tập của <b className="text-white">Khối Lớp {studentGrade}</b>
+                {(!currentStudent?.classCode || currentStudent.classCode === 'GV-HANH')
+                  ? <> thuộc <b className="text-white">Kho Luyện Tập Chung</b>.</>
+                  : <> thuộc mã lớp <b className="text-white">{currentStudent.classCode}</b>.</>}
               </p>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-wrap">
+            <div className="flex items-center flex-wrap gap-2.5 shrink-0">
               <button
-                onClick={() => (currentStudent?.isPremium ? setShowHistoryModal(true) : setShowUpgradeModal(true))}
-                className="flex items-center justify-center space-x-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-md"
+                type="button"
+                onClick={() => setActiveSubTab(prev => (prev === 'history' ? 'exams' : 'history'))}
+                className={`px-4 py-2.5 rounded-xl text-xs font-bold shadow-md flex items-center gap-1.5 transition ${
+                  activeSubTab === 'history'
+                    ? 'bg-emerald-400 text-slate-950 ring-2 ring-white'
+                    : 'bg-emerald-500 hover:bg-emerald-600 text-white'
+                }`}
               >
-                {!currentStudent?.isPremium ? <Lock className="w-4 h-4 text-yellow-300" /> : <BarChart2 className="w-4 h-4 text-yellow-300" />}
-                <span>Kết Quả Đã Làm ({studentHistory.length})</span>
+                <BarChart2 className="w-4 h-4" />
+                <span>{activeSubTab === 'history' ? '← Quay Lại Kho Đề' : `Kết Quả Đã Làm (${myHistory.length})`}</span>
               </button>
-              <button onClick={() => setShowProfileModal(true)} className="flex items-center justify-center space-x-1.5 bg-indigo-600/80 hover:bg-indigo-600 text-white px-3.5 py-2.5 rounded-xl text-xs font-semibold">
-                <User className="w-4 h-4 text-yellow-300" />
+
+              <button
+                type="button"
+                onClick={() => setShowProfileModal(true)}
+                className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow-md flex items-center gap-1.5 transition"
+              >
+                <User className="w-4 h-4" />
                 <span>Sửa Thông Tin</span>
               </button>
-              {!currentStudent?.isPremium && (
-                currentStudent?.pendingVip ? (
-                  <div className="flex items-center justify-center space-x-1.5 bg-amber-500/20 border border-amber-400/60 text-amber-200 px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-sm">
-                    <Clock className="w-4 h-4 text-amber-300 animate-spin" style={{ animationDuration: '4s' }} />
-                    <span>Chờ Admin duyệt VIP...</span>
-                  </div>
-                ) : (
-                  <button onClick={() => setShowUpgradeModal(true)} className="flex items-center justify-center space-x-1.5 bg-gradient-to-r from-amber-500 to-orange-500 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-md">
-                    <Award className="w-4 h-4" />
-                    <span>Điều khoản Nâng Cấp</span>
-                  </button>
-                )
-              )}
-              <button onClick={onLogout} className="flex items-center justify-center space-x-1.5 bg-rose-600/80 hover:bg-rose-600 text-white px-3.5 py-2.5 rounded-xl text-xs font-semibold">
+
+              <button
+                type="button"
+                onClick={onLogout}
+                className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-md flex items-center gap-1.5 transition"
+              >
                 <LogOut className="w-4 h-4" />
                 <span>Đăng xuất</span>
               </button>
             </div>
           </div>
 
-          {!isClassApproved ? (
-            <div className="bg-amber-50 border-2 border-amber-300 rounded-3xl p-8 text-center space-y-3 shadow-sm">
-              <Clock className="w-12 h-12 text-amber-600 mx-auto animate-pulse" />
-              <h3 className="text-lg font-bold text-amber-950">Đang Chờ Giáo Viên Duyệt Vào Lớp</h3>
-              <p className="text-xs text-amber-900 max-w-md mx-auto leading-relaxed">
-                Yêu cầu tham gia mã lớp <b>{studentClassCode}</b> {myTeacher ? `(${myTeacher.name})` : ''} đã được gửi đi. Kho đề thi sẽ tự động mở khóa ngay sau khi Giáo viên chấp nhận.
-              </p>
+          {currentStudent?.classApproved === false && currentStudent?.classCode !== 'GV-HANH' && (
+            <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 text-xs text-amber-900 flex items-center gap-2.5">
+              <Clock className="w-5 h-5 text-amber-600 shrink-0" />
+              <span>
+                Yêu cầu tham gia lớp <b>{currentStudent.classCode}</b> của bạn đang chờ Giáo viên phụ trách phê duyệt. Trong thời gian chờ, bạn vẫn có thể luyện các đề mẫu chung bên dưới!
+              </span>
             </div>
-          ) : (
-            <>
-              <div>
-                <h3 className="text-sm font-bold text-slate-700 uppercase tracking-wider mb-3 flex items-center gap-1.5">
+          )}
+
+          {activeSubTab === 'exams' ? (
+            <div className="space-y-6">
+              {/* Khu Vực THƯ MỤC KHỐI HỌC CỦA BẠN */}
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-slate-600">
                   <Folder className="w-4 h-4 text-indigo-600" />
-                  Thư mục khối học của bạn:
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  {[
-                    { gradeId: '10', title: 'Thư Mục Khối 10', subtitle: 'Đại số 10 & Hình học 10', iconColor: 'text-emerald-500', bgColor: 'bg-emerald-50', borderColor: 'border-emerald-200' },
-                    { gradeId: '11', title: 'Thư Mục Khối 11', subtitle: 'Lượng giác, Đạo hàm & Không gian', iconColor: 'text-blue-500', bgColor: 'bg-blue-50', borderColor: 'border-blue-200' },
-                    { gradeId: '12', title: 'Thư Mục Khối 12', subtitle: 'Giải tích 12 & Thi TN THPT', iconColor: 'text-purple-500', bgColor: 'bg-purple-50', borderColor: 'border-purple-200' }
-                  ].map((folder) => {
-                    const isActive = studentGrade === folder.gradeId;
-                    const count = classQuizzes.filter(q => q.grade === folder.gradeId).length;
+                  <span>THƯ MỤC KHỐI HỌC CỦA BẠN:</span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {gradeFolders.map(folder => {
+                    const isSelected = studentGrade === folder.grade;
+                    const count = (availableQuizzesByGrade[folder.grade] || []).length;
                     return (
                       <button
-                        key={folder.gradeId}
-                        onClick={() => setStudentGrade(folder.gradeId)}
-                        className={`p-5 rounded-2xl border text-left transition-all flex items-start space-x-4 ${
-                          isActive ? 'ring-2 ring-indigo-600 bg-white border-indigo-600 shadow-md' : `${folder.bgColor} ${folder.borderColor}`
+                        key={folder.grade}
+                        type="button"
+                        onClick={() => setStudentGrade(folder.grade)}
+                        className={`text-left p-5 rounded-2xl border-2 transition-all relative flex items-center gap-4 ${
+                          isSelected
+                            ? 'bg-white border-indigo-600 shadow-md ring-2 ring-indigo-500/10'
+                            : `${folder.idleBg} hover:border-indigo-300 shadow-2xs`
                         }`}
                       >
-                        <div className="p-3 bg-white rounded-xl shadow-sm border border-slate-100">
-                          <FolderOpen className={`w-8 h-8 ${folder.iconColor}`} />
+                        <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${folder.iconColor}`}>
+                          {isSelected ? <FolderOpen className="w-6 h-6" /> : <Folder className="w-6 h-6" />}
                         </div>
-                        <div className="flex-1">
-                          <div className="flex items-center justify-between">
-                            <h4 className="font-bold text-slate-900 text-base">{folder.title}</h4>
-                            {isActive && <span className="bg-indigo-600 text-white p-1 rounded-full text-xs"><Check className="w-3.5 h-3.5" /></span>}
-                          </div>
-                          <p className="text-xs text-slate-500 mt-1">{folder.subtitle}</p>
-                          <div className="mt-3 text-xs font-semibold text-slate-600">{count} đề thi khả dụng</div>
+                        <div className="flex-1 min-w-0">
+                          <h4 className="font-extrabold text-slate-900 text-sm">{folder.title}</h4>
+                          <p className="text-xs text-slate-500 truncate mt-0.5">{folder.subtitle}</p>
+                          <p className="text-[11px] font-semibold text-slate-600 mt-2">{count} đề thi khả dụng</p>
                         </div>
+                        {isSelected && (
+                          <span className="absolute top-3.5 right-3.5 w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-xs">
+                            <Check className="w-3.5 h-3.5" />
+                          </span>
+                        )}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              <div className="space-y-4 pt-2">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <h3 className="font-bold text-slate-900 text-lg flex items-center gap-2">
-                    <Layers className="w-5 h-5 text-indigo-600" />
+              {/* Tiêu Đề Danh Sách Đề & Ô Tìm Kiếm */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                <div className="flex items-center gap-2.5">
+                  <Layers className="w-5 h-5 text-indigo-600" />
+                  <h3 className="font-extrabold text-slate-900 text-base">
                     Đề Luyện Tập Trong Thư Mục Khối {studentGrade}
-                    <span className="text-xs font-semibold bg-indigo-100 text-indigo-800 px-2.5 py-0.5 rounded-full">{gradeQuizzes.length} đề</span>
                   </h3>
-                  <div className="relative w-full sm:w-64">
-                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400"><Search className="w-4 h-4" /></span>
-                    <input
-                      type="text"
-                      value={searchQuizQuery}
-                      onChange={(e) => setSearchQuizQuery(e.target.value)}
-                      placeholder="Tìm đề thi, chuyên đề..."
-                      className="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-8 py-2 text-xs font-medium"
-                    />
-                  </div>
+                  <span className="bg-indigo-100 text-indigo-700 text-xs font-bold px-2.5 py-0.5 rounded-full">
+                    {availableQuizzes.length} đề
+                  </span>
                 </div>
 
-                {gradeQuizzes.length === 0 ? (
-                  <div className="bg-white rounded-2xl p-12 text-center border border-slate-200">
-                    <AlertCircle className="w-12 h-12 text-amber-400 mx-auto mb-3" />
-                    <h4 className="font-bold text-slate-800 text-base">Thư mục Khối {studentGrade} của lớp {studentClassCode} chưa có đề thi nào</h4>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                    {gradeQuizzes.map((quiz) => (
-                      <div
-                        key={quiz.id}
-                        id={`quiz-card-${quiz.id}`}
-                        className={`bg-white rounded-2xl border p-5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between ${
-                          highlightedQuizId === quiz.id ? 'border-indigo-500 ring-4 ring-indigo-500/25 bg-indigo-50/20' : 'border-slate-200'
-                        }`}
-                      >
-                        <div>
-                          <div className="flex items-center justify-between mb-3">
-                            <span className="bg-indigo-50 text-indigo-700 text-xs font-bold px-2.5 py-1 rounded-md">
-                              Toán Khối {quiz.grade} {quiz.isCTM2025 ? '• CTM 2025' : '• Trắc nghiệm 4 Lựa chọn'}
+                <div className="relative w-full sm:w-72">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuizQuery}
+                    onChange={(e) => setSearchQuizQuery(e.target.value)}
+                    placeholder="Tìm đề thi, chuyên đề..."
+                    className="w-full bg-white border border-slate-200 focus:border-indigo-400 rounded-xl pl-9 pr-3.5 py-2 text-xs text-slate-800 outline-none shadow-2xs"
+                  />
+                </div>
+              </div>
+
+              {/* Lưới Các Thẻ Đề Thi */}
+              {availableQuizzes.length === 0 ? (
+                <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-2">
+                  <AlertCircle className="w-10 h-10 text-slate-400 mx-auto" />
+                  <p className="text-sm font-bold text-slate-700">Chưa có đề thi phù hợp trong Thư Mục Khối {studentGrade}</p>
+                  <p className="text-xs text-slate-500">Thầy/Cô sẽ sớm cập nhật đề luyện tập mới cho khối này.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {availableQuizzes.map(quiz => {
+                    return (
+                      <div key={quiz.id} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs hover:border-indigo-300 hover:shadow-md transition flex flex-col justify-between space-y-5">
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="bg-indigo-50 text-indigo-700 text-[11px] font-bold px-2.5 py-1 rounded-md">
+                              Toán Khối {quiz.grade} {quiz.isCTM2025 ? '• CTM 2025' : ''}
                             </span>
-                            <span className="text-xs text-slate-500 font-medium flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> {quiz.duration} phút</span>
+                            <span className="text-xs text-slate-500 font-medium flex items-center gap-1">
+                              <Clock className="w-3.5 h-3.5" /> {quiz.duration} phút
+                            </span>
                           </div>
-                          <h4 className="font-bold text-slate-900 text-lg leading-snug mb-2">{quiz.title}</h4>
-                          <p className="text-xs text-slate-600 mb-4 line-clamp-2">{quiz.description}</p>
+                          <h4 className="font-extrabold text-slate-900 text-base uppercase leading-snug">
+                            {quiz.title}
+                          </h4>
+                          <p className="text-xs text-slate-500 line-clamp-2">
+                            {quiz.description || (quiz.isCTM2025 ? 'Đề Cấu Trúc Mới 2025 (Trắc nghiệm, Đúng/Sai, Trả lời ngắn)' : 'Đề luyện tập trắc nghiệm Toán THPT có chấm điểm tự động.')}
+                          </p>
                         </div>
 
-                        <div className="pt-4 border-t border-slate-100 flex items-center justify-end space-x-2 flex-wrap gap-y-2">
-                          {!quiz.isCTM2025 && quiz.questions && quiz.questions.length >= 5 && (
+                        <div className="flex items-center justify-end gap-2 pt-2">
+                          {!quiz.isCTM2025 && (quiz.questions?.length || 0) >= 1 && (
                             <button
                               type="button"
-                              onClick={() => handleOpenPracticeModal(quiz)}
-                              className="flex items-center space-x-1.5 bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-xs"
+                              onClick={() => {
+                                setPracticeLevel('ALL');
+                                setPracticeCount(Math.min(10, quiz.questions.length));
+                                setPracticeModalQuiz(quiz);
+                              }}
+                              className="px-3.5 py-2 bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-500 hover:to-yellow-600 text-slate-950 border border-amber-300 rounded-xl text-xs font-extrabold shadow-sm flex items-center gap-1 transition mr-auto"
                             >
-                              <span>🎯 Luyện Chuyên Đề</span>
+                              <Sparkles className="w-3.5 h-3.5 text-slate-900" />
+                              <span>Luyện chuyên đề</span>
                             </button>
                           )}
-                          <button disabled onClick={() => startQuiz(quiz, false)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3.5 py-2 rounded-xl border border-slate-300">
+                          <button disabled
+                            type="button"
+                            onClick={() => startQuiz(quiz, false)}
+                            className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition"
+                          >
                             Làm Đề Gốc
                           </button>
-                          <button onClick={() => startQuiz(quiz, true)} className="flex items-center space-x-1.5 bg-gradient-to-r from-indigo-600 to-purple-600 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm">
-                            <Shuffle className="w-3.5 h-3.5 text-yellow-300" />
+                          <button
+                            type="button"
+                            onClick={() => startQuiz(quiz, true)}
+                            className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5 transition"
+                          >
+                            <Shuffle className="w-3.5 h-3.5" />
                             <span>Xáo Đề Mới</span>
                           </button>
                         </div>
                       </div>
-                    ))}
-                  </div>
-                )}
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                <div>
+                  <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+                    <BarChart2 className="w-5 h-5 text-emerald-600" />
+                    <span>Lịch Sử Bài Đã Làm ({myHistory.length} lượt)</span>
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Điểm trung bình tích lũy: <b className="text-indigo-700 text-sm">{averageScore} / 10</b>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('exams')}
+                  className="px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold transition w-fit"
+                >
+                  ← Quay lại danh sách đề
+                </button>
               </div>
-            </>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-slate-700">
+                  <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200 uppercase">
+                    <tr>
+                      <th className="px-4 py-3">Đề Thi / Chuyên Đề</th>
+                      <th className="px-4 py-3 text-center">Kết Quả</th>
+                      <th className="px-4 py-3 text-center">Thời Gian Làm</th>
+                      <th className="px-4 py-3 text-center">Điểm Số</th>
+                      <th className="px-4 py-3 text-right">Thời Điểm Nộp</th>
+                      <th className="px-4 py-3 text-right">Thao Tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {myHistory.length === 0 ? (
+                      <tr>
+                        <td colSpan="6" className="text-center py-8 text-slate-400">
+                          Bạn chưa hoàn thành bài luyện tập nào.
+                        </td>
+                      </tr>
+                    ) : (
+                      myHistory.map((item, idx) => (
+                        <tr key={item.id || idx} className="hover:bg-slate-50">
+                          <td className="px-4 py-3 font-bold text-slate-900">
+                            {item.quizTitle}
+                            {item.isCustomPractice ? (
+                              <span className="ml-2 bg-teal-100 text-teal-800 px-2 py-0.5 rounded text-[10px]">Luyện chuyên đề</span>
+                            ) : item.isShuffledExam && (
+                              <span className="ml-2 bg-purple-100 text-purple-800 px-2 py-0.5 rounded text-[10px]">Xáo đề mới</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-center font-semibold">{item.correctCount}/{item.totalQuestions} câu</td>
+                          <td className="px-4 py-3 text-center text-slate-600">{item.timeSpentText || '--'}</td>
+                          <td className="px-4 py-3 text-center">
+                            <span className="bg-emerald-100 text-emerald-800 font-extrabold px-2.5 py-1 rounded-md">
+                              {item.score} / 10
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-right text-slate-500">{item.submittedAt}</td>
+                          <td className="px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => onPromptDeleteHistory && onPromptDeleteHistory(item)}
+                              className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition"
+                              title="Xóa bài làm này"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           )}
 
-          {renderPracticeModal()}
+          {practiceModalQuiz && (() => {
+            const allQs = practiceModalQuiz.questions || [];
+            const countA = allQs.filter(q => normalizeLevel(q.level) === 'A').length;
+            const countB = allQs.filter(q => normalizeLevel(q.level) === 'B').length;
+            const countC = allQs.filter(q => normalizeLevel(q.level) === 'C').length;
+            const countD = allQs.filter(q => normalizeLevel(q.level) === 'D').length;
+            const filteredPool = getFilteredQuestionsByLevel(practiceModalQuiz, practiceLevel);
+            const maxAvailable = filteredPool.length;
+            const effectiveCount = maxAvailable > 0 ? Math.min(Math.max(1, practiceCount), maxAvailable) : 0;
+
+            const levelOptions = [
+              { id: 'ALL', label: 'Tất cả mức độ', count: allQs.length, badge: 'bg-indigo-100 text-indigo-800' },
+              { id: 'A', label: '🟢 Mức độ A (Nhận biết)', count: countA, badge: 'bg-emerald-100 text-emerald-800' },
+              { id: 'B', label: '🔵 Mức độ B (Thông hiểu)', count: countB, badge: 'bg-blue-100 text-blue-800' },
+              { id: 'C', label: '🟡 Mức độ C (Vận dụng)', count: countC, badge: 'bg-amber-100 text-amber-800' },
+              { id: 'D', label: '🔴 Mức độ D (Vận dụng cao)', count: countD, badge: 'bg-rose-100 text-rose-800' },
+              { id: 'AB', label: '⚡ Mức A + B (Cơ bản)', count: countA + countB, badge: 'bg-teal-100 text-teal-800' }
+            ];
+
+            const quickPresets = [5, 10, 15, 20, 30].filter(n => n < maxAvailable);
+
+            return (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 backdrop-blur-sm p-4">
+                <div className="bg-white rounded-3xl border border-amber-200 shadow-2xl max-w-lg w-full overflow-hidden">
+                  <div className="bg-gradient-to-r from-amber-400 via-yellow-500 to-amber-500 p-5 text-slate-950 flex items-center justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-2 bg-white/40 rounded-xl">
+                        <Sparkles className="w-5 h-5 text-slate-950" />
+                      </div>
+                      <div>
+                        <h4 className="font-extrabold text-base">Cấu Hình Luyện Chuyên Đề</h4>
+                        <p className="text-[11px] font-semibold text-slate-900/80">Tùy chọn mức độ nhận thức & số lượng câu hỏi</p>
+                      </div>
+                    </div>
+                    <button onClick={() => setPracticeModalQuiz(null)} className="text-slate-900/70 hover:text-slate-950 p-1">
+                      <XCircle className="w-6 h-6" />
+                    </button>
+                  </div>
+
+                  <div className="p-6 space-y-4 text-xs">
+                    <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-3">
+                      <p className="text-slate-600">Chuyên đề đang chọn:</p>
+                      <p className="font-extrabold text-slate-900 text-sm mt-0.5">{practiceModalQuiz.title}</p>
+                      <p className="text-[11px] text-slate-500 mt-1">Tổng ngân hàng câu hỏi: <b>{allQs.length} câu</b></p>
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="block font-extrabold text-slate-800">1. Chọn mức độ câu hỏi muốn luyện:</label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {levelOptions.map(opt => {
+                          const isSelected = practiceLevel === opt.id;
+                          const isDisabled = opt.count === 0;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={isDisabled}
+                              onClick={() => {
+                                setPracticeLevel(opt.id);
+                                if (opt.count > 0 && practiceCount > opt.count) {
+                                  setPracticeCount(opt.count);
+                                }
+                              }}
+                              className={`p-2.5 rounded-xl border text-left flex items-center justify-between transition ${
+                                isSelected
+                                  ? 'bg-amber-50 border-amber-500 ring-2 ring-amber-400/30 font-extrabold text-slate-900'
+                                  : isDisabled
+                                  ? 'bg-slate-50 border-slate-200 text-slate-400 opacity-50 cursor-not-allowed'
+                                  : 'bg-white border-slate-200 hover:border-amber-300 text-slate-700 font-semibold'
+                              }`}
+                            >
+                              <span className="truncate pr-1">{opt.label}</span>
+                              <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${opt.badge}`}>
+                                {opt.count} câu
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 pt-1">
+                      <div className="flex items-center justify-between">
+                        <label className="font-extrabold text-slate-800">2. Chọn số câu luyện tập:</label>
+                        <span className="text-[11px] font-bold text-indigo-700">Tối đa khả dụng: {maxAvailable} câu</span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {quickPresets.map(num => (
+                          <button
+                            key={num}
+                            type="button"
+                            onClick={() => setPracticeCount(num)}
+                            className={`px-3 py-1.5 rounded-lg font-bold border transition ${
+                              effectiveCount === num
+                                ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-xs'
+                                : 'bg-slate-50 hover:bg-amber-50 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {num} câu
+                          </button>
+                        ))}
+                        {maxAvailable > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setPracticeCount(maxAvailable)}
+                            className={`px-3 py-1.5 rounded-lg font-bold border transition ${
+                              effectiveCount === maxAvailable
+                                ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-xs'
+                                : 'bg-slate-50 hover:bg-amber-50 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            Tất cả ({maxAvailable} câu)
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-3 pt-1">
+                        <input
+                          type="number"
+                          min="1"
+                          max={Math.max(1, maxAvailable)}
+                          disabled={maxAvailable === 0}
+                          value={effectiveCount}
+                          onChange={(e) => setPracticeCount(parseInt(e.target.value, 10) || 1)}
+                          className="w-28 bg-slate-50 border-2 border-amber-300 focus:border-amber-500 outline-none rounded-xl px-3.5 py-2 text-sm font-extrabold text-slate-900 text-center"
+                        />
+                        <span className="text-[11px] text-slate-500">
+                          Thời gian làm bài dự kiến: <b className="text-slate-800">{Math.max(10, Math.ceil(effectiveCount * 1.5))} phút</b>
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex space-x-2 pt-3 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setPracticeModalQuiz(null)}
+                        className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition"
+                      >
+                        Hủy bỏ
+                      </button>
+                      <button
+                        type="button"
+                        disabled={maxAvailable === 0}
+                        onClick={() => {
+                          const target = practiceModalQuiz;
+                          const chosenCount = effectiveCount;
+                          const chosenLevel = practiceLevel;
+                          setPracticeModalQuiz(null);
+                          launchCustomPractice(target, chosenCount, chosenLevel);
+                        }}
+                        className="flex-[2] py-2.5 bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-500 hover:to-yellow-600 disabled:opacity-50 text-slate-950 rounded-xl text-xs font-extrabold shadow-md flex items-center justify-center gap-1.5 transition"
+                      >
+                        <Sparkles className="w-4 h-4" />
+                        <span>Bắt Đầu Luyện ({effectiveCount} câu)</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {showProfileModal && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
               <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
                 <div className="bg-gradient-to-r from-indigo-700 to-slate-900 p-5 text-white flex items-center justify-between">
-                  <h3 className="font-bold text-base">Đổi Thông Tin Cá Nhân</h3>
-                  <button onClick={() => setShowProfileModal(false)}><XCircle className="w-6 h-6" /></button>
+                  <h3 className="font-bold text-base">Cập Nhật Hồ Sơ Học Sinh</h3>
+                  <button onClick={() => setShowProfileModal(false)} className="text-white/80 hover:text-white"><XCircle className="w-6 h-6" /></button>
                 </div>
-                <form onSubmit={handleProfileSubmit} className="p-6 space-y-4">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    onUpdateProfile(editName.trim(), editGrade, editPassword.trim(), editClassCode.trim().toUpperCase());
+                    setShowProfileModal(false);
+                  }}
+                  className="p-6 space-y-3.5 text-xs"
+                >
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Họ và Tên Học Sinh *</label>
-                    <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-medium" required />
+                    <label className="block font-bold text-slate-700 mb-1">Họ và Tên *</label>
+                    <input type="text" required value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 font-medium" />
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Khối Lớp</label>
-                      <select value={editGrade} onChange={(e) => setEditGrade(e.target.value)} className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-semibold">
+                      <label className="block font-bold text-slate-700 mb-1">Khối Lớp *</label>
+                      <select value={editGrade} onChange={(e) => setEditGrade(e.target.value)} className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-bold">
                         <option value="10">Khối 10</option>
                         <option value="11">Khối 11</option>
                         <option value="12">Khối 12</option>
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-indigo-800 mb-1">🔑 Mã Vào Lớp GV</label>
-                      <input type="text" value={editClassCode} onChange={(e) => setEditClassCode(e.target.value.toUpperCase())} className="w-full bg-indigo-50 border border-indigo-300 rounded-xl px-3 py-2.5 text-sm font-mono font-bold uppercase" required />
+                      <label className="block font-bold text-indigo-800 mb-1">Mã lớp Giáo viên *</label>
+                      <input type="text" required value={editClassCode} onChange={(e) => setEditClassCode(e.target.value.toUpperCase())} className="w-full bg-indigo-50/70 border border-indigo-300 rounded-xl px-3 py-2 font-mono font-bold uppercase" />
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Mật khẩu mới *</label>
-                    <input type="text" value={editPassword} onChange={(e) => setEditPassword(e.target.value)} className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-medium" required />
+                    <label className="block font-bold text-slate-700 mb-1">Mật khẩu *</label>
+                    <input type="text" required value={editPassword} onChange={(e) => setEditPassword(e.target.value)} className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 font-medium" />
                   </div>
-                  <div className="flex gap-3 pt-2">
-                    <button type="button" onClick={() => setShowProfileModal(false)} className="flex-1 py-2.5 bg-slate-100 text-slate-700 rounded-xl text-xs font-bold">Hủy bỏ</button>
-                    <button type="submit" className="flex-1 py-2.5 bg-indigo-600 text-white rounded-xl text-xs font-bold shadow-md">Lưu Thay Đổi</button>
+                  <div className="flex space-x-2 pt-2">
+                    <button type="button" onClick={() => setShowProfileModal(false)} className="flex-1 py-2.5 bg-slate-100 text-slate-700 rounded-xl font-bold">Hủy</button>
+                    <button type="submit" className="flex-[2] py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold shadow-md">Lưu Thông Tin</button>
                   </div>
                 </form>
-              </div>
-            </div>
-          )}
-
-          {showHistoryModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-              <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[85vh]">
-                <div className="bg-gradient-to-r from-emerald-700 to-slate-900 p-5 text-white flex items-center justify-between">
-                  <h3 className="font-bold text-base">Lịch Sử & Kết Quả Đã Làm Bài</h3>
-                  <button onClick={() => setShowHistoryModal(false)}><XCircle className="w-6 h-6" /></button>
-                </div>
-                <div className="p-5 bg-slate-50 border-b border-slate-200 grid grid-cols-3 gap-3 text-center">
-                  <div className="bg-white p-3 rounded-2xl border border-slate-200">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Tổng Số Bài</span>
-                    <span className="text-xl font-extrabold text-indigo-700">{totalTests}</span>
-                  </div>
-                  <div className="bg-white p-3 rounded-2xl border border-slate-200">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Điểm Trung Bình</span>
-                    <span className="text-xl font-extrabold text-emerald-600">{avgScore}</span>
-                  </div>
-                  <div className="bg-white p-3 rounded-2xl border border-slate-200">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Cao Nhất</span>
-                    <span className="text-xl font-extrabold text-amber-500">{maxScore}</span>
-                  </div>
-                </div>
-                <div className="p-5 overflow-y-auto flex-1 space-y-3">
-                  {studentHistory.map((rec, idx) => (
-                    <div key={rec.id || idx} className="bg-white p-4 rounded-2xl border border-slate-200 flex items-center justify-between gap-3">
-                      <div className="space-y-1 flex-1 min-w-0">
-                        <h4 className="font-bold text-slate-900 text-sm truncate">{rec.quizTitle}</h4>
-                        <div className="text-xs text-slate-500">
-                          {rec.submittedAt} • Đúng {rec.correctCount}/{rec.totalQuestions}
-                          {(rec.timeSpentText || rec.timeSpentSeconds) && (
-                            <span className="ml-1.5 text-teal-700 font-semibold">
-                              • Thời gian làm: {rec.timeSpentText || `${Math.max(1, Math.round(rec.timeSpentSeconds / 60))} phút`}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center space-x-2">
-                        <span className="font-extrabold px-3 py-1.5 rounded-xl text-sm bg-emerald-100 text-emerald-800">{rec.score} / 10</span>
-                        <button type="button" onClick={() => onPromptDeleteHistory && onPromptDeleteHistory(rec)} className="p-2 text-rose-500 hover:bg-rose-50 rounded-xl">
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="p-4 bg-slate-50 border-t border-slate-200 text-right">
-                  <button onClick={() => setShowHistoryModal(false)} className="px-5 py-2 bg-slate-800 text-white rounded-xl text-xs font-bold">Đóng</button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {showUpgradeModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-              <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
-                <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 p-5 text-white text-center relative">
-                  <button
-                    type="button"
-                    onClick={() => setShowUpgradeModal(false)}
-                    className="absolute top-3.5 right-3.5 text-white/80 hover:text-white bg-black/10 p-1 rounded-full transition"
-                  >
-                    <XCircle className="w-5 h-5" />
-                  </button>
-                  <div className="w-12 h-12 bg-white/20 rounded-2xl flex items-center justify-center mx-auto mb-2 border border-white/30">
-                    <Award className="w-7 h-7 text-yellow-200" />
-                  </div>
-                  <h3 className="text-lg font-extrabold">Điều Khoản & Quyền Lợi Nâng Cấp VIP</h3>
-                  <p className="text-[11px] text-amber-100 mt-0.5">Mở khóa toàn bộ tính năng học tập nâng cao trên EduMath THPT (Trên một năm học)</p>
-                </div>
-
-                <div className="p-5 space-y-4 text-xs">
-                  <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-4 space-y-2.5">
-                    <div className="font-bold text-amber-950 uppercase tracking-wide text-[11px] flex items-center gap-1.5">
-                      <Sparkles className="w-4 h-4 text-amber-600" />
-                      <span>1. Đặc quyền thành viên VIP bao gồm:</span>
-                    </div>
-                    <ul className="space-y-2 text-slate-800 font-medium">
-                      <li className="flex items-start gap-2">
-                        <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                        <span><b>Xem được đáp án Đúng / Sai</b> chi tiết từng câu ngay sau khi nộp bài (cả Đề CTM 3 phần và Đề trắc nghiệm).</span>
-                      </li>
-                      <li className="flex items-start gap-2">
-                        <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                        <span><b>Xem lời giải chi tiết</b> (hiển thị công thức KaTeX rõ nét) đối với toàn bộ các đề luyện tập.</span>
-                      </li>
-                      <li className="flex items-start gap-2">
-                        <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                        <span><b>Xem được kết quả & lịch sử các bài đã làm</b> (theo dõi tiến bộ, điểm trung bình và điểm cao nhất).</span>
-                      </li>
-                      <li className="flex items-start gap-2">
-                        <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                        <span><b>Download đề thi</b> về máy để tự in ấn, ôn luyện ngoại tuyến và lưu trữ lâu dài.</span>
-                      </li>
-                    </ul>
-                  </div>
-
-                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-1.5 text-[11px] text-slate-600">
-                    <p className="font-bold text-slate-800">2. Điều khoản kích hoạt & sử dụng:</p>
-                    <p>• Chuyển khoản đúng nội dung gồm <b>Họ tên + SĐT đăng ký</b> để hệ thống đối chiếu.</p>
-                    <p>• Sau khi bấm gửi yêu cầu, Admin sẽ kiểm tra và kích hoạt VIP cho tài khoản của em trong thời gian sớm nhất.</p>
-                    <p>• Tài khoản VIP chỉ sử dụng cho cá nhân học sinh đăng ký, không chia sẻ cho người khác.</p>
-                  </div>
-
-                  <div className="flex gap-3 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setShowUpgradeModal(false)}
-                      className="flex-1 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition"
-                    >
-                      Để sau
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setShowUpgradeModal(false); setShowQrModal(true); }}
-                      className="flex-[2] px-4 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white rounded-xl text-xs font-bold shadow-md transition"
-                    >
-                      Đồng Ý & Thanh Toán QR Code
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {showQrModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-              <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4 text-center">
-                <h3 className="font-bold text-slate-900 text-base">Quét Mã QR Chuyển Khoản VIP</h3>
-                <img
-                  src={`https://img.vietqr.io/image/MB-0906481485-compact2.png?amount=50000&addInfo=${encodeURIComponent(`VIP ${currentStudent?.name} ${currentStudent?.phone}`)}&accountName=TRAN%20VIET%20HANH`}
-                  alt="VietQR Code"
-                  className="w-52 h-52 mx-auto object-contain rounded-xl border p-2"
-                />
-                <div className="flex gap-3 pt-1">
-                  <button onClick={() => setShowQrModal(false)} className="flex-1 px-4 py-2.5 bg-slate-100 text-slate-700 rounded-xl text-xs font-bold">Đóng</button>
-                  <button onClick={() => { onRequestVip(currentStudent.phone); setShowQrModal(false); }} className="flex-[2] px-4 py-2.5 bg-emerald-600 text-white rounded-xl text-xs font-bold">Gửi yêu cầu Admin duyệt</button>
-                </div>
               </div>
             </div>
           )}
@@ -4753,7 +5452,12 @@
                     </button>
                   )}
                   {canPracticeFromBase && (
-                    <button onClick={onContinuePractice} className="px-4 py-2 bg-teal-400 text-slate-950 rounded-xl text-xs font-bold">🔄 Tiếp tục luyện chuyên đề</button>
+                    <button
+                      onClick={onContinuePractice}
+                      className="px-4 py-2 bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-500 hover:to-yellow-600 text-slate-950 rounded-xl text-xs font-extrabold shadow-sm"
+                    >
+                      ✨ Tiếp tục luyện chuyên đề
+                    </button>
                   )}
                   <button onClick={exitQuiz} className="px-4 py-2 bg-white/20 text-white rounded-xl text-xs font-bold">Thoát về danh sách đề</button>
                 </div>
